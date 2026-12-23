@@ -1,6 +1,6 @@
-"""The people who walk through the street, painted by the engine: one person from eight sides in two moments of a step, each picture lifted to its shape.
-Nothing is modelled by hand. The other half of the stride is the mirror image. In play the picture nearest in side and moment is drawn, its legs
-closed or opened a little to the exact moment, and the video model paints over it.
+"""The people who walk through the street, painted by the engine: one person from five sides in the middle of a step, each picture lifted to its shape.
+Nothing is modelled by hand. The other sides and the other half of the stride are the mirror image. In play the picture nearest in side is drawn, its
+legs closed or opened to the exact moment, and the video model paints over it.
 
 python -m live.people_shop <street folder> [people]      -> <street>/people/<n>.npz and people.jpg"""
 from __future__ import annotations
@@ -90,6 +90,12 @@ def cut_out(pic, lift: dict, side: int, tall: float, pose: str):
     ok = torch.isfinite(z) & (z > 0.1)
     up, c, far = ground(p, ok)
     height = (p - c) @ up
+    mid = z[h // 4: h // 2, int(w * .42): int(w * .58)]                  # the one in the middle, and nothing behind: haze above the horizon, or uneven ground
+    mid = mid[torch.isfinite(mid)]
+    if len(mid) < 500:
+        return "nobody in the middle"
+    body = float(torch.quantile(mid, 0.2)); body = mid[(mid - body).abs() < 0.2 * body].median()
+    ok &= (z - body).abs() < 0.25 * body
     for foot in (0.004, 0.007, 0.012):                                  # one piece, the one in the middle, as little as possible of the soles cut off
         m = ok & (height > foot * far)
         _, lab, st, _ = cv2.connectedComponentsWithStats(m.cpu().numpy().astype(np.uint8))
@@ -101,8 +107,6 @@ def cut_out(pic, lift: dict, side: int, tall: float, pose: str):
         return "no single whole person"
     m = torch.as_tensor(lab == mid.argmax(), device=z.device)
     m = -F.max_pool2d(-m[None, None].float(), 3, 1, 1)[0, 0] > 0.5      # the rim belongs half to the background
-    body = z[m].median()
-    m &= (z - body).abs() < 0.25 * body                                 # hair and sleeves against the sky
     into = F.normalize(ray[h // 2, x0 + bw // 2] - up * (ray[h // 2, x0 + bw // 2] @ up), dim=-1)
     a = np.radians(side)                                                # seen from behind and from its left, it points away and to the left of the picture
     fwd = into * float(np.cos(a)) + torch.linalg.cross(up, into) * float(np.sin(a))
@@ -124,7 +128,7 @@ def cut_out(pic, lift: dict, side: int, tall: float, pose: str):
             turned = float(np.clip(line, -25, 25)); b = np.radians(-turned)
             v[..., :2] = v[..., :2] @ v.new_tensor([[np.cos(b), np.sin(b)], [-np.sin(b), np.cos(b)]])
             apart = float((lambda q: q[0, 0] - q[1, 0])(q)) if (q := feet(thin(v[m]))) is not None else apart
-    if pose == "step" and apart < (0.34 if abs(side) not in (0, 180) else 0.15):
+    if pose == "step" and apart < 0.34 and abs(side) not in (0, 180):           # from straight ahead or behind one hardly sees it
         return f"feet only {apart:.2f} m apart"
     if pose == "pass" and apart > 0.45:
         return f"feet {apart:.2f} m apart, no moment between two steps"
@@ -145,46 +149,49 @@ def mirrored(c: dict) -> dict:
     return dict(c, v=c["v"] * np.array([1, -1, 1], c["v"].dtype), lead="right" if c["lead"] == "left" else "left")
 
 
+VIEWS = {45: None, 180: 45, 135: 180, 90: 45, 0: 45}            # the sides painted, and the picture shown to the painter for it: from one of the back it paints no face
+
+
 @torch.no_grad()
-def make(painter, lifter, out: Path, many: int = 4, scene: str = "", say=print, tries: int = 3) -> list[Path]:
-    """Paint and lift `many` people. Every picture is painted with the first one in view, so it is the same person."""
+def make(painter, lifter, out: Path, many: int = 6, scene: str = "", say=print, tries: int = 4) -> list[Path]:
+    """Paint and lift `many` people. Every picture is painted with an earlier one in view, so it is the same person. The painter lets nearly everybody walk to
+    the left, whatever it is told, so the right sides are the left ones in a mirror. Only the long step is painted: `Person.seen` closes the legs, and
+    of a picture with closed legs nobody can measure which way it faces."""
     from PIL import Image
     out = Path(out); out.mkdir(parents=True, exist_ok=True)
     same = "The same person as in the picture, same face, same hair, same clothes, same shoes. "
-    views = [(s, pose) for pose in ("step", "pass") for s in SIDES]
-    painter.encode([words(i, *views[0], scene) for i in range(many)] + [same + words(i, *v, scene) for i in range(many) for v in views[1:]])
+    painter.encode([(same if ref is not None else "") + words(i, s, "step", scene) for i in range(many) for s, ref in VIEWS.items()])
     empty, none, made, rows = torch.full((H, W, 3), 150, dtype=torch.uint8, device="cuda"), torch.zeros(H, W, dtype=torch.bool, device="cuda"), [], []
     for i, (who, tall) in enumerate(FOLK[:many]):
-        first, got, row = None, {}, []
-        for v in views:
-            if v in got:                                                # the painter gave its mirror image already
-                row.append(np.zeros((H, W, 3), np.uint8)); continue
+        pics, got, row = {}, {}, []
+        for s, ref in VIEWS.items():
+            ref = pics.get(ref, pics.get(45))
             for seed in range(tries):
-                pic = painter.paint(empty, none, (same if first is not None else "") + words(i, *v, scene), seed=100 * i + seed, refs=[first] if first is not None else None, show=False)
-                c = cut_out(pic, lifter(pic), v[0], tall, v[1])
-                say(f"{who}, side {v[0]}, {v[1]}, try {seed}: " + (c if isinstance(c, str) else f"feet {c['apart']} m apart, {c['lead']} leads, turned {c['turned']}, {len(c['tri'])} triangles"))
+                pic = painter.paint(empty, none, (same if s != 45 else "") + words(i, s, "step", scene), seed=100 * i + seed, refs=None if s == 45 else [ref], show=False)
+                c = cut_out(pic, lifter(pic), s, tall, "step")
+                say(f"{who}, side {s}, try {seed}: " + (c if isinstance(c, str) else f"feet {c['apart']} m apart, {c['lead']} leads, turned {c['turned']}, {len(c['tri'])} triangles"))
                 if not isinstance(c, str):
                     break
             row.append(pic.cpu().numpy())
             if isinstance(c, str):
-                if first is None: break                                 # nobody to compare the others with
+                if s == 45: break                                       # nobody to compare the others with
+                row[-1] = row[-1] // 3
                 continue
-            first = pic if first is None else first
-            if v[1] == "step" and c["lead"] == "right":                 # the painter mixes up left and right: then it is the other side's picture in a mirror
-                c, v = mirrored(c), (-v[0] if abs(v[0]) != 180 else 180, "step")
-            got.setdefault(v, c)
-        rows.append(np.hstack(row + [np.zeros((H, W, 3), np.uint8)] * (len(views) - len(row))))
+            pics[s], got[s, "step"] = pic, c
+            if s not in (0, 180): got[-s, "step"] = mirrored(c)
+        rows.append(np.hstack(row + [np.zeros((H, W, 3), np.uint8)] * (len(VIEWS) - len(row))))
         if save(out / f"{i}.npz", got, tall):
             made.append(out / f"{i}.npz")
         else:
-            say(f"{who}: only {len(got)} of {len(views)} pictures, left out")
+            say(f"{who}: only sides {[s for s, _ in got]}, left out")
     Image.fromarray(np.vstack(rows)[::4, ::4]).save(out / "people.jpg", quality=88)
     return made
 
 
 def save(path: Path, got: dict, tall: float) -> bool:
-    """got: {(side, pose): cut_out}. A person needs the long step from most sides; a missing side is drawn from its neighbour."""
-    if sum(p == "step" for _, p in got) < 5 or sum(p == "pass" for _, p in got) < 3:
+    """got: {(side, pose): cut_out}. A person needs a picture from the front, one from behind and one from the side; a missing side is drawn from its neighbour."""
+    sides = {abs(s) for s, p in got if p == "step"}
+    if not sides & {135, 180} or not sides & {0, 45} or len(sides) < 3:
         return False
     keys = list(got)
     np.savez_compressed(path, sides=np.array([s for s, _ in keys]), step=np.array([p == "step" for _, p in keys]), apart=np.array([got[k]["apart"] for k in keys]), tall=tall,
@@ -214,7 +221,7 @@ class Person:
         furthest in front at pi/2, the left one at 3 pi/2. was: the side drawn last, kept until another is clearly nearer.
         -> side, (points, colours, triangles)"""
         w = w % (2 * np.pi)
-        step = abs(np.sin(w)) > 0.42                                    # in the long step both legs are in the picture, so it serves until they nearly meet
+        step = abs(np.sin(w)) > 0.42 or not self.views[False]           # in the long step both legs are in the picture, so it serves until they nearly meet
         k = (1 if w < np.pi else 3) if step else (2 if np.cos(w) < 0 else 0)
         other = k in (1, 2)                                             # painted with the left leg in front, and standing on the left leg; the rest is seen in a mirror
         views, want = self.views[step], -round_ if other else round_
@@ -238,4 +245,4 @@ if __name__ == "__main__":
     from neural.lift import Lifter
     street = Path(sys.argv[1]); text = next((p.read_text() for p in (street / "scene.txt", street.parent / "scene.txt") if p.exists()), "")
     with gpu_lock():
-        print(make(Painter(fast=True), Lifter(), street / "people", int(sys.argv[2]) if len(sys.argv) > 2 else 4, text, lambda s: print(s, flush=True)))
+        print(make(Painter(fast=True), Lifter(), street / "people", int(sys.argv[2]) if len(sys.argv) > 2 else 6, text, lambda s: print(s, flush=True)))
