@@ -700,6 +700,51 @@ class EmergentWorld:
             "sim_time": pl.sim_time,
         }
 
+    def _level_views(self, frames) -> list[tuple]:
+        """(number, spot, whose walls it draws, depth, c2w, K) of every level picture that belongs to a spot, or nothing if there is only one spot."""
+        a = lambda v: v.detach().float().cpu().numpy() if isinstance(v, torch.Tensor) else np.asarray(v, dtype=np.float32)
+        got = [(i, f.spot, id(self.field(getattr(f, "zone", None))), f) for i, f in enumerate(frames) if not isinstance(f, dict) and getattr(f, "spot", None) is not None]
+        if len({s for _, s, *_ in got}) < 2:
+            return []
+        out = [(i, s, z, a(f.c2w), a(f.K), f) for i, s, z, f in got]
+        return [(i, s, z, a(f.depth) if abs(c[2, 2]) < 0.2 else None, c, K) for i, s, z, c, K, f in out]
+
+    @staticmethod
+    def _seen_through(idx: int, views: list[tuple], depth, c2w, K, stride: int, far: float) -> np.ndarray:
+        """Where this picture shows something that a nearer spot looked straight through (nearer, or as near). From afar a shadow or a parked car
+        lands metres off, and one such ghost on the road stops the player."""
+        out = np.zeros(depth.shape, dtype=bool)
+        me = next((v for v in views if v[0] == idx), None)
+        if me is None:
+            return out
+        z = depth[::stride, ::stride]
+        v, u = np.meshgrid(np.arange(0, depth.shape[0], stride), np.arange(0, depth.shape[1], stride), indexing="ij")
+        zz = np.where(np.isfinite(z), z, 0.0)
+        pts = np.stack([(u - K[0, 2]) / K[0, 0] * zz, (v - K[1, 2]) / K[1, 1] * zz, zz], -1) @ c2w[:3, :3].T + c2w[:3, 3]
+        floor = c2w[2, 3] - 1.65
+        use = np.flatnonzero(((zz > 0) & (zz <= far * 1.3) & (pts[..., 2] > floor + 0.1) & (pts[..., 2] < floor + 2.4)).ravel())
+        p = pts.reshape(-1, 3)[use]
+        mine = np.linalg.norm(p[:, :2] - c2w[:2, 3], axis=1)
+        ghost = np.zeros(len(p), dtype=bool)
+        for _, spot, zone, d, c, k in views:
+            if d is None or spot == me[1] or zone != me[2]:
+                continue
+            near = np.linalg.norm(p[:, :2] - c[:2, 3], axis=1)
+            q = (p - c[:3, 3]) @ c[:3, :3]
+            ok = (near - 1.0 < mine) & (q[:, 2] > 0.3) & ~ghost
+            if not ok.any():
+                continue
+            x, y = q[:, 0] / np.maximum(q[:, 2], 1e-3) * k[0, 0] + k[0, 2], q[:, 1] / np.maximum(q[:, 2], 1e-3) * k[1, 1] + k[1, 2]
+            ok &= (x >= 2) & (x < d.shape[1] - 2) & (y >= 2) & (y < d.shape[0] - 2)
+            i = np.flatnonzero(ok)
+            there = np.nan_to_num(d[y[i].astype(int), x[i].astype(int)], nan=0.0, posinf=1e4)
+            high = (p[i, 2] - c[2, 3]) * there / q[i, 2] + 1.65                 # how high above the ground the nearer spot's surface lies
+            ghost[i] = (there > q[i, 2] * 1.1 + 0.3) | (high < 0.12) & (there > q[i, 2] * 0.9)      # it saw past it, or saw bare ground
+        small = np.zeros(z.size, dtype=bool)
+        small[use] = ghost
+        out[::stride, ::stride] = small.reshape(z.shape)
+        return out
+
     def hydrate_from_memory(
         self,
         min_conf: float = 0.5,
@@ -742,6 +787,7 @@ class EmergentWorld:
         if mem_dir is None and max_frames is not None:
             src_frames = src_frames[: int(max_frames)]
 
+        nearer = self._level_views(src_frames)
         total_pts = 0
         total_affs = 0
         first_c2w: np.ndarray | None = None
@@ -768,6 +814,9 @@ class EmergentWorld:
                     conf_np = conf.detach().cpu().numpy() if isinstance(conf, torch.Tensor) else np.asarray(conf, dtype=np.float32)
                 else:
                     conf_np = np.isfinite(depth_np).astype(np.float32)
+
+            if nearer:
+                conf_np = conf_np * ~self._seen_through(idx, nearer, depth_np, c2w_np, K_np, stride, max_depth)
 
             stats = self.field(kf.get("zone") if is_dict else getattr(kf, "zone", None)).ingest_depth_frame(
                 depth=depth_np,
