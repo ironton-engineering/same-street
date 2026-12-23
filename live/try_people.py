@@ -4,7 +4,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]; sys.path.insert(0, str(ROOT))
 import imageio.v2 as imageio, numpy as np, torch
 from PIL import Image, ImageDraw
-from live.actors import avenue
+from live.actors import Street as avenue     # was a list of typed-in paths; now needs tend() to find its own
 from live.gpu import gpu_lock
 from live.render import LiveRenderer
 from neural.memory import Memory, fill_holes, look_pose

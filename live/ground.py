@@ -11,14 +11,14 @@ import heapq
 import math
 
 import numpy as np
-from scipy.ndimage import binary_closing, binary_fill_holes, distance_transform_edt, label
+from scipy.ndimage import binary_closing, binary_fill_holes, distance_transform_edt, gaussian_filter, label
 
 CELL = 0.25
 
 
 class Ground:
     def __init__(self, field, body: float = 0.30, floor: float = 0.0):
-        solid, seen, v = set(), set(), field.voxel_size
+        solid, seen, high, v = set(), set(), {}, field.voxel_size
         for (i, j, k), c in field._voxels.items():
             if c[0] < field.occ_threshold:
                 continue
@@ -27,6 +27,7 @@ class Ground:
             q = (math.floor(x / CELL), math.floor(y / CELL))
             if up > 0.78 and abs(z - floor) < 0.45:
                 seen.add(q)
+                high.setdefault(q, []).append(c[5] / max(c[1], 1.0) if len(c) > 5 else z)
             elif 0.32 < z - floor < 1.65 and up <= 0.78:
                 solid.add(q)
         every = np.array(list(solid | seen) or [(0, 0)])
@@ -38,12 +39,20 @@ class Ground:
                 q = np.array(list(s)) - self.lo
                 g[q[:, 0], q[:, 1]] = True
         self.seen = binary_fill_holes(binary_closing(self.seen, np.ones((5, 5))))       # the ground right under a camera is never in its picture
+        level, weight = np.zeros(size), np.zeros(size)
+        for q, z in high.items():
+            level[q[0] - self.lo[0], q[1] - self.lo[1]], weight[q[0] - self.lo[0], q[1] - self.lo[1]] = np.median(z), 1.0
+        self.level = gaussian_filter(level, 3) / np.maximum(gaussian_filter(weight, 3), 1e-3)       # height of the floor, smooth
         self.room = distance_transform_edt(~self.solid) * CELL            # metres to the nearest thing in the way
         self.free = self.seen & (self.room > body + CELL / 2)
 
     def cell(self, p): return tuple(int(v) for v in np.floor(np.asarray(p[:2]) / CELL).astype(int) - self.lo)
     def at(self, c): return (np.asarray(c) + self.lo + .5) * CELL
     def ok(self, c): return 0 <= c[0] < self.free.shape[0] and 0 <= c[1] < self.free.shape[1] and self.free[c[0], c[1]]
+
+    def floor(self, p) -> float:
+        c = self.cell(p)
+        return float(self.level[c]) if 0 <= c[0] < self.level.shape[0] and 0 <= c[1] < self.level.shape[1] else 0.0
 
     def snap(self, p, far: float = 1.5):
         """The free square nearest to p."""

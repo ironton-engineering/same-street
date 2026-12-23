@@ -6,7 +6,7 @@ W A S D to walk, mouse or arrow keys to look, E to use a door, Esc to save and q
               Both only have pictures from one spot, so they stay within 4 m of it.
   street=folder   painted pictures (kf_*.npz) in it or in its mem/, and, there or one folder up: scene.txt, way.txt (the street's heading), spec.txt, doors.json
   spec=name (folder in specs/)   scene=file   way=degrees   save=folder (walk only; none = don't save)   new=1 (start over; the old save is set aside, not deleted)
-  people=N (0 = nobody; never indoors)    test=1 (scripted keys, no window)   secs=N   test=block (fixed route: 16 m down the street, back, and 7 m out again)
+  people=N cars=N (0 = none; never indoors; they keep to ways found in the pictures)    test=1 (scripted keys, no window)   secs=N   test=block (fixed route: 16 m down the street, back, and 7 m out again)
               test=out / again / door (fixed route, same cameras every time: out 7 m, turn, back, turn, out again; `again` starts where `out` ended and does the last three legs, for after a restart;
               `door` walks to the hardware store, opens it with E, goes in, looks round and comes out)
    record=1 (video and camera of every frame, for eval/)
@@ -20,7 +20,7 @@ G = dict(a.split("=", 1) for a in sys.argv[1:]); TEST = "test" in G
 if TEST: os.environ["SDL_VIDEODRIVER"] = "dummy"
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 import numpy as np, pygame, torch
-from live.actors import avenue
+from live.actors import Street as Passers
 from live.gpu import gpu_lock
 from live.render import LiveRenderer, encode_prompt
 from neural.film import Door, Painted, Recall, Walker
@@ -39,7 +39,7 @@ def beside(name): return next((d / name for d in (street, street.parent) if (d /
 def told(option, name): return G.get(option) or (beside(name).read_text().strip() if beside(name) else None)
 SPEC = ROOT / "specs" / (told("spec", "spec.txt") or "coral_mile"); assert SPEC.is_dir(), SPEC
 save = None if MODE != "walk" or G.get("save", "none" if TEST else "") == "none" else Path(G.get("save") or ROOT / f"live/out/saves/{street.name}")
-crowd = int(G.get("people", 9 if home else 0))      # their paths are drawn for that street only
+crowd, cars = int(G.get("people", 5)), int(G.get("cars", 0))      # on ways found in the engine's own walls and floors
 n = 2 if MODE == "walk" else int(G.get("chunk", 2))
 RUN = ROOT / f"live/out/runs/{time.strftime('%Y%m%d_%H%M%S')}_{MODE}"
 R = LiveRenderer(chunk=n, window={1: 9, 2: 8, 3: 9}[n], sink={1: 3, 2: 2, 3: 3}[n], start=[1000.0, 625.0] if MODE == "draw" else 400.0)
@@ -154,6 +154,7 @@ def work(view, me, texts):
                 if not view.rest(spare): time.sleep(0.002)
                 continue
             t = time.perf_counter(); m = 4 * n - (3 if first else 0)
+            if view.folk: view.folk.tend(me.w.occupancy, me.p.pos, t0)
             poses, change, door = me.ahead(m, 3); tick = me.w.tick_state()
             if door: log["doors"].append(door["state_key"] + " " + door["state"]); swing[door["state_key"]] = (0, door["state"] == "open")
             if MODE == "walk": view.doors(poses, swing); swing = {k: (a + m, o) for k, (a, o) in swing.items() if a + m < SWING}
@@ -202,9 +203,10 @@ with gpu_lock():
             for i in range(12 if hint.frames[0].spot is not None else 1): world.discover_doors(hint.frames[i], kf_id=i)     # a spot starts with its level views
         for f in hint.frames:                                                  # an untagged picture belongs to the place it was taken from
             if f.zone is None: f.zone = world.tick_state(c2w=f.c2w.cpu().numpy())["zone_id"]
-    folk = avenue(crowd) if crowd else None
+    folk = Passers(crowd, cars) if crowd or cars else None
     print("warming up", flush=True); warm_up(hint, folk, lifter, world)
     view = Street(hint, lifter, scene, world, folk) if MODE == "walk" else Spot(hint, folk)
+    if folk: folk.tend(world.occupancy, world.player.pos, 0.0, wait=True)
     me = Player(world, None if MODE == "walk" else np.stack([f.c2w.cpu().numpy()[:2, 3] for f in hint.frames]))
     if FIXED:
         me.route = list(ROUTE[G["test"]])
@@ -251,7 +253,7 @@ with gpu_lock():
     th.join(30 if log["error"] else None)                                                                  # nothing may still be drawing or storing when we save
     while FIXED and frames: f, _, pose, old = frames.popleft(); film.append((f, pose)); shown += 1
     el = time.perf_counter() - t0; summary = tel.close(); keylog.close(); pygame.quit(); d = np.array(delay or [0]); mk, rs, rc = np.array(log["make"][5:]) * 1000 * 4 * n, np.array(log["rest"][5:]) * 1000 * 4 * n, np.array(log["recalled"][5:], bool)
-    res = dict(mode=MODE, street=str(street.relative_to(ROOT)) if street.is_relative_to(ROOT) else str(street), people=crowd, fps_shown=round(shown / el, 2), times_dry=late, seconds_dry=round(dry, 2), key_changes=len(delay), key_changes_skipped=lost, key_ms_mean=round(d.mean()), key_ms_worst=round(d.max()),
+    res = dict(mode=MODE, street=str(street.relative_to(ROOT)) if street.is_relative_to(ROOT) else str(street), people=crowd, cars=cars, fps_shown=round(shown / el, 2), times_dry=late, seconds_dry=round(dry, 2), key_changes=len(delay), key_changes_skipped=lost, key_ms_mean=round(d.mean()), key_ms_worst=round(d.max()),
                chunk_ms_recalled=round(float(np.median(mk[rc]))) if rc.any() else None, chunk_ms_new=round(float(np.median(mk[~rc]))) if (~rc).any() else None, store_ms=round(float(np.median(rs))), recalled=round(float(rc.mean()), 2),
                pictures=len(world.film.frames) if MODE == "walk" else None, waiting=len(view.w.wait) if MODE == "walk" else None, doors=log["doors"], zones=log["zones"], end=[round(float(v), 2) for v in me.p.pos], peak_gib=round(torch.cuda.max_memory_allocated() / 2**30, 1), error=repr(log["error"]) if log["error"] else None)
     if save and not log["error"]:
