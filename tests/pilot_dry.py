@@ -1,4 +1,5 @@
-"""The scripted player without the picture: the real world code (walls, doors, rooms) on the processor, blank frames. Checks the player, not the game.
+"""The scripted player without the picture: the real world code (walls, doors, rooms) on the processor, blank frames. Checks the player, not the game:
+walls more than 14 m from a painted spot are not known yet here, the real game finds them on the way.
   neural/.venv/bin/python tests/pilot_dry.py <out folder> <legs> [folder with kf_*.npz]"""
 import json, os, sys, threading, time
 from pathlib import Path

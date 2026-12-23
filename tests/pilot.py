@@ -159,7 +159,8 @@ class Pilot:
         a = self.door(slug)
         if a is None: self.say("no_door", into=slug); return False
         c, n = np.array(a.center[:2]), np.array(a.normal[:2]); n = n / max(np.linalg.norm(n), 1e-6); n = n if (self.xy() - c) @ n > 0 else -n; face = math.degrees(math.atan2(-n[1], -n[0])); before = self.room()
-        if not (yield from self.go(c + 1.4 * n, f"in front of {slug} door")): return False
+        if not (yield from self.go(c + 1.4 * n, f"in front of {slug} door")) and np.linalg.norm(self.xy() - c) > 2.4: return False        # E reaches 2.8 m, so close by is good enough
+        d = c - self.xy(); face = face if np.linalg.norm(self.xy() - c - 1.4 * n) < .1 else math.degrees(math.atan2(d[1], d[0]))
         yield from self.turn(face); yield from self.hold(1); self.say("door_seen", into=slug, state=a.state, key=a.state_key, box=[a.aabb_min, a.aabb_max], last=self.made + 7); yield from self.hold(1)
         if a.state != "open":
             if inward:

@@ -1,8 +1,9 @@
 """One command: walk the real route in the real game, then say pass, fail or not tested for each of the 17 requirements, with pictures.
 
-  neural/.venv/bin/python tests/walk_game.py [plan=shop|quick|route|full] [street=<folder>] [out=<folder>] [play.py options, e.g. people=6]
+  neural/.venv/bin/python tests/walk_game.py [plan=gate1|shop|quick|route|full] [street=<folder>] [out=<folder>] [play.py options, e.g. people=6]
   neural/.venv/bin/python tests/walk_game.py judge=<run folder>          judge a recorded run again
 
+gate1  look round, 16 m out and back, the shop, the bathroom and out again      about 3 minutes
 shop   look round, the shop and bathroom doors, back, then a second process that loads the save      about 8 minutes
 quick  look round, 16 m out and back, shop, bathroom, the same again                      about 5 minutes
 route  the six steps of the walk test, café and laundry too, then a second process that loads the save      about 20 minutes
@@ -32,6 +33,7 @@ from eval.broken import paint  # noqa: E402
 from eval.metrics import DEV, LPIPS, card, exposure, flicker, revisit, rigid  # noqa: E402
 
 PLANS = {"quick": ("start,shop:first,straight:first:16,start:return,shop:return,start:again,doors:return", None),
+         "gate1": ("start,straight:first:16,start:return,shop:first", None),
          "shop": ("start,shop:first,start:return,shop:return,doors:return", "start:reload,shop:reload,doors:reload"),
          "route": ("start,push,shop:first,block_rooms:first,start:return,shop:return,doors:return,block:return,start:last", "start:reload,shop:reload,doors:reload,block:reload"),
          "full": ("start,push,shop:first,block_rooms:first,start:return,shop:return,doors:return,away:out:5,start:after5,shop:after5,doors:after5,away:out:30,start:after30,shop:after30,doors:after30,until:60,start:last", "start:reload,shop:reload,doors:reload,block:reload")}
@@ -179,7 +181,8 @@ class Judge:
             self.crops = sheet(self.pics / "twenty_things.jpg", [[label(crop(A[self.first[t["place"], t["heading"]]], t), f"{t['id']} {t['label']}", 200)] + [label(crop(self.shot[f["run"]][f["frame"]], t), f"{f['visit']} {'ok' if f['same'] else 'CHANGED'} {f['look']:.2f}", 200) for f in self.found if f["id"] == t["id"]] for t in self.listed])
         f = [x for x in self.found if x["visit"] in visits]; bad = [x for x in f if not x["same"]]; seen = {x["id"] for x in f}; signs = sum(t["sign"] for t in self.listed); name = {t["id"]: t["label"] for t in self.listed}
         words = f"{len(self.listed)} things listed, {signs} of them signs; {len(seen)} looked up again, {len({x['id'] for x in bad})} changed or gone" + (f" ({', '.join(sorted({name[x['id']] for x in bad}))})" if bad else "")
-        return ("fail" if bad else "pass" if len(seen) == 20 and signs >= 3 else "not tested"), words, [self.crops]
+        rooms = {e["place"] for q in self.runs for e in q.of("view") if e.get("room") != "street"}; inside = {t["id"] for t in self.listed if t["place"] in rooms} & seen      # P2 names furniture and shop stock, so a street corner alone is no proof
+        return ("fail" if bad else "pass" if len(seen) == 20 and signs >= 3 and len(inside) >= 5 else "not tested"), words + f"; {len(inside)} of them inside a room (at least 5 needed)", [self.crops]
 
     def doors(self, visits):
         e = [x for r in self.runs for x in r.of("door_state") if x["visit"] in visits]; bad = [x for x in e if x["left"] != x["now"]]

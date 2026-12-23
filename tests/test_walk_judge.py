@@ -14,7 +14,7 @@ from walk_game import Judge
 FILM = read_video(ROOT / "eval/reference/kassel_00105.mp4", 0, 120); OTHER = read_video(ROOT / "eval/reference/dubai_naif_00809.mp4", 0, 120); K = [[900., 0, 640], [0, 900., 352], [0, 0, 1]]
 
 
-def run(out, back=0, wall=9., leaves=(), door_moves=True, pause=0., finished=True, walked=1.9, slam=False):
+def run(out, back=0, wall=9., leaves=(), door_moves=True, pause=0., finished=True, walked=1.9, slam=False, shop=True):
     """First visit: 8 views. Second visit: the same views, `back` of them showing another place."""
     d = Path(out) / "play"; d.mkdir(parents=True); r, ev = Recorder(d), []; at = lambda h: look_pose((0, -20, 1.65), 90 + h); say = lambda what, frame, **m: ev.append(dict(what=what, frame=frame, pos=[0, -20, 0], room="street", **m))
     say("leg", 0, leg="start")
@@ -22,6 +22,9 @@ def run(out, back=0, wall=9., leaves=(), door_moves=True, pause=0., finished=Tru
         for k in range(8):
             for i in range(8): r.add((OTHER if visit == "return" and k < back else FILM)[13 * k + i // 8], at(45 * k), 1)
             say("view", r.n - 8, place="start", visit=visit, heading=45 * k, last=r.n - 1)
+        for k in range(8 if shop else 0):
+            for i in range(8): r.add(FILM[13 * k + 5], at(45 * k), 1)
+            ev.append(dict(what="view", frame=r.n - 8, pos=[0, -20, 0], room="hardware_shop", place="hardware_shop", visit=visit, heading=45 * k, last=r.n - 1))
     n = np.array([0., -1, 0]); box = [[-.5, -17.2, 0], [.5, -16.8, 2]]
     for i in range(8): r.add(FILM[0], at(0), 1)
     say("door_seen", r.n - 8, into="hardware_shop", state="closed", key="door:1", box=box, last=r.n - 1)
@@ -45,7 +48,7 @@ def run(out, back=0, wall=9., leaves=(), door_moves=True, pause=0., finished=Tru
 
 # Every made-up run is cut together from stills, so C3 (popping) has to fail in all of them.
 CASES = [("nothing wrong", {}, dict(P1="pass", P2="pass", P3="pass", C1="pass", K2="not tested", P4="not tested", P5="not tested", C3="fail")),
-         ("one view of eight is another place", dict(back=1), dict(P1="fail")), ("three views of eight are another place", dict(back=3), dict(P1="fail", P2="fail")), ("door shut again behind your back", dict(leaves=(1,)), dict(P3="fail")), ("opened door still looks shut", dict(door_moves=False), dict(P3="fail")),
+         ("nobody went inside", dict(shop=False), dict(P1="pass", P2="not tested")), ("one view of eight is another place", dict(back=1), dict(P1="fail")), ("three views of eight are another place", dict(back=3), dict(P1="fail", P2="fail")), ("door shut again behind your back", dict(leaves=(1,)), dict(P3="fail")), ("opened door still looks shut", dict(door_moves=False), dict(P3="fail")),
          ("walked 1.9 m where the wall is 1 m away", dict(wall=1.), dict(C1="fail")), ("walked through a closed door", dict(slam=True), dict(C1="fail")), ("picture stops for 3 s", dict(pause=3.), dict(K2="fail")), ("game crashed", dict(finished=False), dict(K2="fail"))]
 if __name__ == "__main__":
     import contextlib, io
