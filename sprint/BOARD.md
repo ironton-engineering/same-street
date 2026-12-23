@@ -2,6 +2,8 @@
 
 **Proven so far: 0 of 17.** Closest next: M1, E1, P5, C1, P3. The Tester updates this line.
 
+**E1 fails by its wording as soon as a car or a person is on the street** ("No visible object was modelled or placed by hand"): the car is a hand-made hatchback, `_car()` in `live/actors.py`, and it shows (`live/out/runs/20261223_004244_walk/video.mp4`, 0:19); people are painted over hand-made body shapes and look good. Streets and rooms are fine: text and pictures only, no district in the code. A way out for the car: take its shape and colours from a parked car the painter already made. Gatekeeper decides whether painted-over body shapes count.
+
 Overwrite your own rows. States: open, working, done, failed (say what you fall back to). Done needs a path to a real picture or number.
 
 GPU: wait for `sprint/GPU_READY` before the first GPU job.
