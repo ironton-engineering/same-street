@@ -28,6 +28,7 @@ os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 import numpy as np, pygame, torch
 from live.actors import Street as Passers
 from live.beyond import Beyond
+from live.car_shop import Shape
 from live.gpu import gpu_lock
 from live.lens import Lens, sway
 from live.render import LiveRenderer, encode_prompt
@@ -248,7 +249,7 @@ with gpu_lock():
             for i in range(12 if hint.frames[0].spot is not None else 1): world.discover_doors(hint.frames[i], kf_id=i)     # a spot starts with its level views
         for f in hint.frames:                                                  # an untagged picture belongs to the place it was taken from
             if f.zone is None: f.zone = world.tick_state(c2w=f.c2w.cpu().numpy())["zone_id"]
-    folk = Passers(crowd, cars) if crowd or cars else None
+    folk = Passers(crowd, cars, shapes=[Shape(q) for q in sorted(beside("cars").glob("*.npz"))] if cars and beside("cars") else ()) if crowd or cars else None
     print("warming up", flush=True); warm_up(hint, folk, lifter, world)
     view = Street(hint, lifter, scene, world, folk) if MODE == "walk" else Spot(hint, folk)
     if folk: folk.tend(world.occupancy, world.player.pos, 0.0, wait=True)

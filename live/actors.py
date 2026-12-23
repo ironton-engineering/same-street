@@ -133,7 +133,7 @@ class Car:
         self.line = np.asarray(line, dtype=float)
         self.u = (self.line[1] - self.line[0]) / np.linalg.norm(self.line[1] - self.line[0])
         self.length, self.s, self.v, self.t = float(np.linalg.norm(self.line[1] - self.line[0])), -offset, 0.0, 0.0
-        self.paint = np.array(PAINT[g.integers(len(PAINT))])
+        self.paint, self.seed, self.side = np.array(PAINT[g.integers(len(PAINT))]), seed, None
 
     def tend(self, t: float, others, player=None):
         """Start of a chunk at time t. others: places on the ground to keep clear of. player: keeps further from this one, and backs away."""
@@ -163,7 +163,8 @@ class Car:
 
 
 class Actors:
-    def __init__(self, walkers, sun=(-.35, .25, 1.0), device="cuda", cars=()):
+    def __init__(self, walkers, sun=(-.35, .25, 1.0), device="cuda", cars=(), shapes=()):
+        self.shapes = list(shapes)                                      # painted cars (live/car_shop.py)
         self.w, self.cars, self.ctx, self.dev = walkers, list(cars), dr.RasterizeCudaContext(device=device), device
         self.car = tuple(torch.as_tensor(v, device=device) for v in _car())
         n, e, f = _capsule()
@@ -178,8 +179,14 @@ class Actors:
             at = c.place(t)
             if at is None:
                 continue
-            v, n, kind, tri = self.car
             u = torch.tensor([[c.u[0], c.u[1], 0], [-c.u[1], c.u[0], 0], [0, 0, 1]], device=self.dev, dtype=torch.float32)
+            if self.shapes:                                             # painted by the engine: its light is already in the picture
+                d = np.asarray(eye[:2]) - at[0] if eye is not None else -c.u
+                c.side, (v, col, tri) = self.shapes[c.seed % len(self.shapes)].seen(float(np.degrees(np.arctan2(d[1] * c.u[0] - d[0] * c.u[1], -d @ c.u))), c.side)
+                lit = (1 - .42) / (.62 + .12 * float(self.sun[2]))      # the slope at which `over` leaves a colour as it is
+                out.append((v @ u + v.new_tensor([*at[0], 0.0]), (self.sun * lit).expand_as(v), col, tri))
+                continue
+            v, n, kind, tri = self.car
             look = torch.tensor(np.array([c.paint, (.10, .13, .15), (.05, .05, .05), (.65, .05, .04), (.95, .95, .90), (.6, .6, .62)]), device=self.dev, dtype=torch.float32)
             out.append((v @ u + v.new_tensor([*at[0], 0.0]), n @ u, look[kind], tri))
         if self.w:
@@ -238,8 +245,8 @@ class Actors:
 class Street(Actors):
     """Passers-by and cars on ways found in the engine's own walls and floors (live/ground.py). New ones come as the player moves on."""
 
-    def __init__(self, people: int = 5, cars: int = 1, seed: int = 0, far: float = 20.0):
-        super().__init__([])
+    def __init__(self, people: int = 5, cars: int = 1, seed: int = 0, far: float = 20.0, shapes=()):
+        super().__init__([], shapes=shapes)
         self.people, self.many, self.seed, self.far, self.at, self.job, self.pool, self.n = people, cars, seed, far, None, None, None, 0
 
     def _look(self, voxels, eye, known):
