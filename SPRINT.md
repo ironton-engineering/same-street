@@ -38,6 +38,16 @@ The design stays as it is. No new architecture, no new models, no training excep
 5. **Doors.** The door leaf is cut from the engine's own picture and turned on its hinge, with the room's spot behind it. The video model draws over it.
 6. **People and cars** follow paths the engine finds on the walkable ground, never typed-in ones.
 
+### Measured, not judged by eye (the owner, 23:41)
+
+Simulated streets in Blender (`sim/`) are the yardstick. There, the true distance of every point and the true picture from every step are known. The engine gets only the first picture, and its next steps are compared with the truth.
+
+- `neural/.venv/bin/python sim/measure.py sim/out/<name> [nopaint] [all]` prints every number with its pass mark: lean and bend of trunks, lean of walls, height of the ground, how far signs, walls and trunks moved, how many are still the same, how sharp the road is.
+- One plain avenue (`city`) and three scenes modelled on real walking videos: `deira`, `bristol`, `shanghai`.
+- A change to spots or depth is kept only if these numbers get better and none falls below its mark. No tuning to a single scene.
+- The scenes only measure. The game never loads them, so E1 and the "no pre-built 3D" rule in `GOAL.md` stay intact.
+- The real street still gets a look in `sprint/views.py`, because a simulation can miss a fault.
+
 ### Built-in optimism
 
 1. **Plan for 17.** Every requirement has a way to win it (section 5). Work starts on the full version, never on the fallback.
@@ -101,7 +111,7 @@ One GPU can run one job, so more agents mostly means a longer queue. On December
 
 | Time | World | Live | Tester | GPU minutes (World / Live / Tester) |
 | --- | --- | --- | --- | --- |
-| **00:00-00:30** Set up | Commit current work. Fix the one failing test (`test_audit_regressions`: `Memory.save` needs a `spot` field). Run `sprint/first_probe.py`: can one spot make a room, and Calder Bend? | Measure painter and renderer together in memory | Create the board. Check 400 W, free GPU, free disk. | 10 / 10 / 0 |
+| **00:00-00:30** Set up | Commit current work. Fix the one failing test (`test_audit_regressions`: `Memory.save` needs a `spot` field). Run `sprint/first_probe.py`: can one spot make a room, and Calder Bend? | Measure painter and renderer together in memory | Create the board. Check 450 W, free GPU, free disk. | 10 / 10 / 0 |
 | **00:30-02:45** One street, one shop | Shared depth. Chain of 2 steps each way. Shop and bathroom spots. | Load spots in the game. Indoors, use only the room's own pictures. Draw the open door. | Scripted walk route with checks. Finish the damage detector, 60 minutes at most. | 55 / 40 / 15 |
 | **02:45 Gate 1** | | | | |
 | **02:45-05:00** Whole block | 4 streets, 4 corners, café, laundry | Paint unplanned places while playing. Doors keep their state. No gaps when spots change. | 20 objects picked from the first visit. Return, reload and 5-minute checks. | 60 / 35 / 15 |
@@ -167,7 +177,7 @@ One long run covers most of them, so the clock is spent once.
 
 ## 6. the owner
 
-**Settled on December 22:** the owner finishes in ComfyUI, closes it and says go. From then on the sprint has the whole computer. The GPU limit went to its default, 575 W, and the card dropped out at 23:38, about 90 seconds into the first painting job. **From the restart on: 400 W.** the owner tests whenever we ask.
+**Settled on December 22:** the owner finishes in ComfyUI, closes it and says go. From then on the sprint has the whole computer. The GPU limit went to its default, 575 W, and the card dropped out at 23:38, about 90 seconds into the first painting job. **Since the restart at 23:50: 450 W, as the owner chose.** the owner tests whenever we ask.
 
 | When | What |
 | --- | --- |
@@ -183,7 +193,7 @@ One long run covers most of them, so the clock is spent once.
 
 | Risk | What we do |
 | --- | --- |
-| The GPU drops out again | It dropped at 575 W (23:38, first painting job, after passing the load test) and twice at 500 W. About 2 hours at 400 W had no fault, so 400 W it is. The PC sets 500 W when it boots, so `sprint/start_gpu.sh` must run before any GPU job. A watch looks for a dropout every 20 s. Commit often, save worlds to disk. If it drops: stop all GPU work and tell the owner, because a restart needs a person at the PC. |
+| The GPU drops out again | It dropped at 575 W (23:38, first painting job, after passing the load test) and twice at 500 W. the owner chose 450 W at 23:55. If it drops again: 400 W, which ran about 2 hours without a fault. The PC sets 500 W when it boots, so `sprint/start_gpu.sh` must run before any GPU job. A watch looks for a dropout every 20 s. Commit often, save worlds to disk. If it drops: stop all GPU work and tell the owner, because a restart needs a person at the PC. |
 | Agents stop when their turn ends | Gate checks at fixed times, plus surprise checks in between (section 9). Idle threads get their next board row. |
 | Claude usage limit runs out | Can't be seen from here. Three threads instead of five. If it gets tight, Tester pauses between gates. |
 | Painter and renderer don't fit together in 32 GB | They peaked at 18.9 and 17.7 GB separately. Live measures this first. If they don't fit, the painter waits in system memory between spots. |

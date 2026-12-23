@@ -15,7 +15,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-CITY = Path(__file__).resolve().parent / "out/city"
+CITY = Path(__file__).resolve().parent / "out/city"          # measure.py points this at the scene it runs
 KIND = {"ground": (1,), "wall": (2, 8, 9), "trunk": (3,), "crown": (4,), "sign": (5,), "car": (6,)}
 H, W, PPD = 960, 2880, 8.0              # everything is judged at 8 pixels per degree
 # what a spot must reach: the truth scores 0 degrees, 0 cm and 100 percent
