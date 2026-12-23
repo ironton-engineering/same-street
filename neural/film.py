@@ -386,9 +386,11 @@ class Recall:
             if bool(done.all()):
                 break
         _, y, x = at(eye + d * z[:, None])
-        out = {k: v.clone() for k, v in b.items() if k in ("rgb", "depth", "known", "sharp")}
+        out = {k: v.clone() for k, v in b.items() if k in ("rgb", "depth", "known", "sharp", "src")}
         out["rgb"][hole], out["depth"][hole], out["known"][hole] = rgb[y, x], z, True
         out["sharp"][hole] = torch.where(done & (gone < 0.3), 0.45, 0.2)       # met the surface itself, or only the space it hides
+        if "src" in out:
+            out["src"][hole] = -2
         return {**b, **out}
 
     @torch.no_grad()
@@ -434,7 +436,8 @@ class Recall:
             sides = [q for q in (False, True) if bool((on & (face == q)).any())]
             if not sides or any(self._picture(d, q) is None for q in sides):
                 continue
-            on = on & (gap | inside) & ~(b["known"] & (b["depth"] < z - (0.05 if turned > 0 else 0.3)))       # shut: the painted wall is not exactly where the door is
+            shown = b["known"] & (b["src"] != -2) if "src" in b else b["known"]       # what was filled in behind things never hides the leaf
+            on = on & (gap | inside) & ~(shown & (b["depth"] < z - (0.05 if turned > 0 else 0.3)))       # shut: the painted wall is not exactly where the door is
             if bool(on.any()):
                 at, col = torch.stack([s * 2 - 1, 1 - v * 2], -1)[None], torch.zeros_like(b["rgb"])
                 sharp = torch.ones_like(z)
