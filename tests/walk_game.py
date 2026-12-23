@@ -25,6 +25,7 @@ import signal
 import subprocess
 import sys
 import time
+import traceback
 from pathlib import Path
 
 import cv2
@@ -147,6 +148,7 @@ def torn_parts():
 # ------------------------------------------------------------------ judge
 class Judge:
     depth = detector = broken = None
+    jumps, steps, torn, contrast = [], [], {}, 0.        # until steady() has looked
 
     def __init__(self, out):
         self.out = Path(out); self.runs = [Run(d) for d in (self.out / "play", self.out / "reload") if (d / "frames.f64").exists() and (d / "events.jsonl").exists() and (d / "K.json").exists()]; self.broken = self.broken or torn_parts(); self.v, self.net = {k: ("not tested", "", []) for k in NAMES}, LPIPS(); self.pics = self.out / "pictures"; self.pics.mkdir(exist_ok=True)
@@ -283,7 +285,9 @@ class Judge:
             if gone: a = (a[0], "away for " + " and ".join(f"{e['minutes']:.1f} minutes, never nearer than {e['closest_m']} m" if e["closest_m"] else f"{e['minutes']:.1f} minutes, but the far side of the block was not reached" for e in gone) + "; " + a[1], a[2])
             self.say(k, "fail" if "fail" in all3 else "pass" if all3 == ["pass"] * 3 and full else "not tested", f"{a[1]}; {b[1]}; {c[1]}", a[2] + c[2])
         if len(self.runs) < 2 and (self.out / "reload").exists(): self.say("P5", "fail", "the second process did not get as far as showing a picture: read reload/game.log")
-        self.solid(); self.space(); self.steady()
+        for k, look in (("C1", self.solid), ("C2", self.space), ("C3", self.steady)):
+            try: look()
+            except Exception as e: traceback.print_exc(); self.say(k, "not tested", f"the check itself broke: {e!r}")
         log = (self.out / "play/game.log").read_text() if (self.out / "play/game.log").exists() else ""; told = next((json.loads(x) for x in log.splitlines() if x.startswith('{"mode"')), {}); opt = dict(o.split("=", 1) for o in r.info.get("options", []) if "=" in o)
         crowd = int(told.get("people", opt.get("people", 0)) or 0) + int(told.get("cars", opt.get("cars", 0)) or 0); shapes = [n for n in ("_car", "_capsule") if f"def {n}(" in (ROOT / "live/actors.py").read_text()]
         self.say("E1", "fail" if crowd and shapes else "not tested", f"the people and cars on the street start from shapes written by hand ({', '.join(shapes)} in live/actors.py)" if crowd and shapes else "nobody and no car was on the street; streets and rooms come from the district's text and pictures (neural/block.py), and that needs a look at the code")

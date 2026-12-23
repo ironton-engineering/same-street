@@ -37,9 +37,9 @@ class Me:
 def game(out, plan, options):
     """Same command line, files and exit code as tests/pilot.py."""
     import cv2, pilot, shutil
-    from neural.memory import Memory, look_pose
+    from neural.memory import look_pose
     g = dict(o.split("=", 1) for o in options); street, save, clock = Path(g["street"]), Path(g["save"]), [time.time()]; pilot.time = SimpleNamespace(time=lambda: clock[0]); pilot.no_network(); out.mkdir(parents=True, exist_ok=True)
-    if (save / "emergent_state.json").exists() and g.get("new") != "1": w = EmergentWorld.load(save, device="cpu", memory=Memory.load(street / "mem", device="cpu"))
+    if (save / "emergent_state.json").exists() and g.get("new") != "1": w = EmergentWorld.load(save, device="cpu")
     else: shutil.rmtree(save, ignore_errors=True); w = world(street / "mem", f"specs/{g.get('spec', 'coral_mile')}")
     spots = json.loads((street / "spots.json").read_text()); pano = {s["spot"]: cv2.cvtColor(cv2.resize(cv2.imread(str(next((street / "panos").glob(f"{s['spot']:02d}_*.jpg")))), (4224, 2112)), cv2.COLOR_BGR2RGB) for s in spots}; known = json.loads((out / "places_before.json").read_text()) if (out / "places_before.json").exists() else {}
     (out / "K.json").write_text(json.dumps([[704., 0, 640], [0, 704., 352], [0, 0, 1]])); me, rec = Me(w), pilot.Recorder(out); p = Pilot(me, out, plan, .12, known.get("places")); p.left = known.get("left", {}); original, n = me.ahead, 0; part, _, at = os.environ.get("DRY_CRASH", "").partition(":")
