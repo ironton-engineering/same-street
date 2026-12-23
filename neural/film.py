@@ -568,6 +568,8 @@ class Walker:
             # The encoder looks 3 frames ahead, so after the first chunk it never uses this chunk's first 3 pictures.
             at = list(poses) + ahead if first else list(poses[3:]) + ahead
             g = [self.rec.guide(p, quick=not moved, **kw) for p in at]
+            if not moved:
+                self._mend(g, at, kw)
             pics = torch.stack([paint(x, p, k) for k, (x, p) in enumerate(zip(g, at))])
             n = len(poses)
             if not first and self.last is not None:                     # coming from drawn frames: let the encoder catch up
@@ -629,6 +631,20 @@ class Walker:
         R.anchor = None
         self._keep(list(zip(at, g)), f, poses, folk, state, zone, zones, allow_sky, over)
         return f, {"recalled": False, "far": far, "passes": len(NEW), "kept": 0, "held": held}
+
+    def _mend(self, g, at, kw):
+        """Where somebody stood when a place was first drawn, nothing was stored. The painted pictures fill that, not a blur."""
+        gaps = [_dilate(_erode(~x["known"], 4), 5) & ~x["known"] for x in g]
+        if max(float(m.float().mean()) for m in gaps) < 0.002:
+            return
+        ends = {k: self.rec.station(at[k], **kw) for k in {0, len(at) // 2, len(at) - 1}}
+        for k, (x, m) in enumerate(zip(g, gaps)):
+            near = sorted(ends, key=lambda j: abs(j - k))[:2]
+            b = ends[k] if k in ends else self.rec.between(at[k], [(at[j], ends[j]) for j in near])
+            edge = _blur(m.float()[..., None], 4).clamp(0, 1) if bool(m.any()) else None
+            if edge is not None:
+                edge = torch.maximum(edge, m.float()[..., None])
+                x["rgb"], x["depth"] = torch.lerp(x["rgb"], b["rgb"], edge), torch.where(m, b["depth"], x["depth"])
 
     def _doorway(self, pose, zones) -> bool:
         """Is a door moving, or is the player in one? Then no two frames show the same place."""

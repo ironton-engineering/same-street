@@ -119,7 +119,7 @@ def _car():
     return np.concatenate(V).astype(np.float32), np.concatenate(N).astype(np.float32), np.concatenate(C), np.concatenate(T).astype(np.int32)
 
 
-PAINT = [(.70, .71, .72), (.10, .11, .13), (.55, .57, .60), (.62, .12, .12), (.16, .27, .45), (.80, .74, .60)]
+PAINT = [(.70, .71, .72), (.40, .43, .47), (.55, .57, .60), (.60, .14, .13), (.36, .48, .60), (.70, .64, .52)]      # dark paint comes out as a flat black box
 
 
 class Car:
