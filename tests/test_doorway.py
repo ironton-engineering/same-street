@@ -25,7 +25,7 @@ def recall(opened, inside, turn=None):
     r = object.__new__(Recall); r.hint, r.K = Hint(), K
     r._film = type("F", (), dict(frames=[], closest=lambda *a: []))()
     d = Door(dict(key="door:1", leaf=LEAF, into=[0, 1], open=opened, inside=inside, zones=[1] if inside else [5], sky=inside), T, turn)
-    r.doors, r._leaves = [d], {"door:1": T([0, 0, 1]).expand(64, 32, 3)}
+    r.doors, r._leaves = [d], {("door:1", q): (T([0, 0, 1]).expand(64, 32, 3), 1e4) for q in (False, True)}
     return r
 
 

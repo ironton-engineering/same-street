@@ -56,6 +56,7 @@ class Affordance:
     source_room: int | None = None
     target_room: int | None = None
     leaf: list | None = None    # the door itself, flat in its wall: [hinge bottom, far bottom, far top, hinge top], world metres
+    inner: list | None = None   # the same door as it was painted in the picture of the room behind it, same order; None if it isn't in there
 
     def aabb_tuple(self) -> tuple[list[float], list[float]]:
         return (list(self.aabb_min), list(self.aabb_max))

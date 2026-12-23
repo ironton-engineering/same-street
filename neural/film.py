@@ -202,13 +202,14 @@ class Door:
     """A door as it is drawn: the opening in the wall, the leaf turned on its hinge, and the place behind it."""
 
     SWING = 92.0        # degrees a leaf turns when it opens, always into the room
-    WIDE = 1.25         # metres: a wider door has two leaves
+    WIDE = 0.75         # a door wider than this share of its height has two leaves
 
     def __init__(self, d: dict, t, turn=None):
         """d: one entry of EmergentWorld.doorways(). turn: id(pose) -> how far the leaf has turned, 0 shut to 1 open, while it moves."""
         self.key, self.open, self.inside, self.zones, self.sky, self.turn = d["key"], d["open"], d["inside"], list(d["zones"]), d["sky"], turn or {}
         a, b, _, top = (t(c) for c in d["leaf"])
         self.p, self.w, self.h = a, float((b - a)[:2].norm()), float(top[2] - a[2])
+        self.own = {False: torch.stack([t(c) for c in d["leaf"]]), True: torch.stack([t(c) for c in d["inner"]]) if d.get("inner") else None}     # as painted from outside and from inside
         self.u = torch.cat([(b - a)[:2] / self.w, a.new_zeros(1)])
         n = torch.stack([self.u[1], -self.u[0], a.new_zeros(())])
         self.n = n if float(n @ t([*d["into"], 0.0])) > 0 else -n       # into the room
@@ -233,15 +234,18 @@ class Door:
         return self._hit(eye, rays, self.u, self.n)
 
     def leaf(self, eye, rays, turned: float):
+        """-> depth, across 0..1, up 0..1, is it on a leaf, is it the face that points into the room when shut"""
         a = np.radians(self.SWING * turned)
         def one(way, p, w):
             u = self.u * float(way * np.cos(a)) + self.n * float(np.sin(a))
-            return self._hit(eye, rays, u, torch.stack([u[1], -u[0], u.new_zeros(())]), p, w)
-        if self.w <= self.WIDE:
+            face = float((eye - p) @ (self.n * float(np.cos(a)) - self.u * float(way * np.sin(a)))) > 0
+            z, s, v, on = self._hit(eye, rays, u, torch.stack([u[1], -u[0], u.new_zeros(())]), p, w)
+            return z, s, v, on, torch.full_like(on, face)
+        if self.w <= self.WIDE * self.h:
             return one(1, self.p, self.w)
-        (z, s, v, on), (z2, s2, v2, on2) = one(1, self.p, self.w / 2), one(-1, self.p + self.u * self.w, self.w / 2)
+        (z, s, v, on, f), (z2, s2, v2, on2, f2) = one(1, self.p, self.w / 2), one(-1, self.p + self.u * self.w, self.w / 2)
         two = on2 & (~on | (z2 < z))
-        return torch.where(two, z2, z), torch.where(two, 1 - s2 / 2, s / 2), torch.where(two, v2, v), on | on2
+        return torch.where(two, z2, z), torch.where(two, 1 - s2 / 2, s / 2), torch.where(two, v2, v), on | on2, torch.where(two, f2, f)
 
     def turned(self, pose) -> float:
         return self.turn.get(id(pose), 1.0 if self.open else 0.0)
@@ -290,14 +294,20 @@ class Recall:
         return out
 
     @torch.no_grad()
-    def _picture(self, d: Door):
-        """The shut door, cut out of the best stored picture of it, the player's own or a painted one."""
-        if d.key in self._leaves:
-            return self._leaves[d.key]
-        H, W = 512, max(64, min(1024, int(512 * d.w / d.h)))
+    def _picture(self, d: Door, inner: bool = False):
+        """One face of the shut door, cut out of the best stored picture of it, the player's own or a painted one, and how many
+        pixels a metre of it had there. A face nobody has seen looks like the other."""
+        if (d.key, inner) not in self._leaves:
+            self._leaves[d.key, inner] = self._face(d, inner)
+        return self._leaves[d.key, inner] if self._leaves[d.key, inner] is not None or not inner else self._picture(d)
+
+    def _face(self, d: Door, inner: bool):
+        at = d.own[inner] if d.own[inner] is not None else d.own[False]
+        H, W = 896, max(64, min(1024, int(896 * d.w / d.h)))
         v, s = torch.meshgrid(1 - (torch.arange(H, device=self.hint.device) + 0.5) / H, (torch.arange(W, device=self.hint.device) + 0.5) / W, indexing="ij")
-        pts = d.p + d.u * d.w * s[..., None] + self.hint._t([0, 0, d.h]) * v[..., None]
-        few, best = pts[8::62, W // 12::W // 6].reshape(-1, 3), None
+        s, v = s[..., None], v[..., None]
+        pts = (1 - v) * ((1 - s) * at[0] + s * at[1]) + v * ((1 - s) * at[3] + s * at[2])
+        few, best = pts[8::H // 8, W // 12::W // 6].reshape(-1, 3), None
         for mem in (self.film, self.hint):
             use = [f for f in mem.frames if f.state.get(d.key, "closed") == "closed"]
             if not use:
@@ -309,7 +319,7 @@ class Recall:
             fh, fw = use[0].depth.shape
             seen = ((c[..., 2] > 0.3) & (x > 2) & (x < fw - 2) & (y > 2) & (y < fh - 2)).float().mean(1)
             face = torch.nn.functional.normalize(C[:, :3, 3] - pts.mean((0, 1)), dim=-1) @ d.n
-            score = seen ** 3 * (K[:, 0, 0] * d.h / z.mean(1) / 500).clamp(max=1) * face.abs().clamp(0, 1)
+            score = seen ** 3 * (K[:, 0, 0] * d.h / z.mean(1) / H).clamp(max=1) * (face if inner else -face).clamp(0, 1)
             for i in score.argsort(descending=True)[:6].tolist():
                 if float(score[i]) < 0.02:
                     break
@@ -321,11 +331,10 @@ class Recall:
                 ok = (near[0] > q[..., 2] * 0.85) & (near[1] > 0.5) & (g.abs().amax(-1) < 1) & (q[..., 2] > 0.3)      # nothing stands in front, and it was his to show
                 val = float(score[i]) * float(ok.float().mean()) ** 2 * (1.0 if mem is self.film else 0.7)       # what the player saw comes first, if it was as clear
                 if best is None or val > best[0]:
-                    best = (val, fill_holes(look(f.rgb.permute(2, 0, 1).float() / 255, "bilinear").permute(1, 2, 0), ok), float(ok.float().mean()))
+                    best = (val, fill_holes(look(f.rgb.permute(2, 0, 1).float() / 255, "bilinear").permute(1, 2, 0), ok), float(ok.float().mean()), float(K[i, 0, 0] / z[i].mean()))
             if best is not None and best[0] > 0.7:
                 break
-        self._leaves[d.key] = None if best is None or best[2] < 0.3 else best[1]
-        return self._leaves[d.key]
+        return None if best is None or best[2] < 0.3 else (best[1], best[3])
 
     @torch.no_grad()
     def touched(self, c2w, h, w, doors) -> torch.Tensor | None:
@@ -342,31 +351,39 @@ class Recall:
 
     @torch.no_grad()
     def painted(self, c2w, h, w, state=None, allow_sky=True, zones=None, doors=(), limit: int = 24) -> dict:
-        """The painted pictures of this place, and through each open door only what lies behind it."""
+        """The painted pictures of this place, and through each open door only what lies behind it. A room was painted without knowing its door,
+        so from inside the shut door is put into the wall there, unless the painter happened to show it (`inner`, live/refit_doors.py)."""
         b = self.hint.render(c2w, self.K, h, w, state, limit=limit, allow_sky=allow_sky, zones=zones)
-        if not any(d.turned(c2w) > 0 for d, *_ in doors):
+        if not any(d.turned(c2w) > 0 or inside for d, inside, *_ in doors):
             return b
         c = self.hint._t(c2w)
         eye, rays = c[:3, 3], pixel_rays(self.K, h, w) @ c[:3, :3].T
         mix = lambda m, x, y: {k: torch.where(m[..., None] if v.dim() == 3 else m, x[k], v) for k, v in y.items()}
         for d, inside, beyond, sky in doors:
             turned = d.turned(c2w)
-            if turned == 0:
+            if turned == 0 and not inside:
                 continue
             k, _, _, gap = d.gap(eye, rays)
             gap = gap & ~(b["known"] & (b["depth"] < k - 0.5))                   # something stands in front of the door
-            if bool(gap.any()):
+            if turned > 0 and bool(gap.any()):
                 r = self.hint.render(c2w, self.K, h, w, state, limit=limit, allow_sky=sky, zones=beyond)
                 r["known"] = r["known"] & ~(r["depth"] < k - 0.05)
                 b = mix(gap, r, b)
-            pic = self._picture(d)
-            if pic is None:
+            if turned == 0 and d.own[True] is not None:
                 continue
-            z, s, v, on = d.leaf(eye, rays, turned)
-            on = on & (gap | inside) & ~(b["known"] & (b["depth"] < z - 0.05))
+            z, s, v, on, face = d.leaf(eye, rays, turned)
+            sides = [q for q in (False, True) if bool((on & (face == q)).any())]
+            if not sides or any(self._picture(d, q) is None for q in sides):
+                continue
+            on = on & (gap | inside) & ~(b["known"] & (b["depth"] < z - (0.05 if turned > 0 else 0.3)))       # shut: the painted wall is not exactly where the door is
             if bool(on.any()):
-                col = torch.nn.functional.grid_sample(pic.permute(2, 0, 1)[None], torch.stack([s * 2 - 1, 1 - v * 2], -1)[None], mode="bilinear", padding_mode="border", align_corners=False)[0].permute(1, 2, 0)
-                b = mix(on, {**b, "rgb": col, "depth": z, "known": on, "sharp": torch.ones_like(z)}, b)
+                at, col = torch.stack([s * 2 - 1, 1 - v * 2], -1)[None], torch.zeros_like(b["rgb"])
+                sharp = torch.ones_like(z)
+                for q in sides:
+                    pic, fine = self._picture(d, q)
+                    look = torch.nn.functional.grid_sample(pic.permute(2, 0, 1)[None], at, mode="bilinear", padding_mode="border", align_corners=False)[0].permute(1, 2, 0)
+                    col, sharp = torch.where((face == q)[..., None], look, col), torch.where(face == q, (fine * z / self.K[0, 0]).clamp(0, 1), sharp)
+                b = mix(on, {**b, "rgb": col, "depth": z, "known": on, "sharp": sharp}, b)
         return b
 
     @torch.no_grad()

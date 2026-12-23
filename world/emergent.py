@@ -190,7 +190,7 @@ class EmergentWorld:
             inside = here == a.target_room
             beyond = a.source_room if inside else a.target_room
             n = np.asarray(a.normal[:2], dtype=float)
-            out.append(dict(key=a.state_key, leaf=a.leaf, into=(-n / max(np.hypot(*n), 1e-6)).tolist(), open=a.state == "open", inside=inside,
+            out.append(dict(key=a.state_key, leaf=a.leaf, inner=a.inner, into=(-n / max(np.hypot(*n), 1e-6)).tolist(), open=a.state == "open", inside=inside,
                             zones=[beyond] if beyond is not None else [z.zone_id for z in self.router.anchors if z.kind == "street"], sky=beyond is None))
         return out
 
@@ -210,7 +210,7 @@ class EmergentWorld:
             self.affordances.items[key] = a = Affordance(
                 key, "door", d.get("label", "door"), 1.0, (mid - pad).tolist(), (mid + pad).tolist(), leaf[0].tolist(), leaf[3].tolist(), [*n.tolist(), 0.0],
                 mid.tolist(), math.atan2(-n[0], n[1]), half, caption=d.get("label", "door"), locked=False,
-                source_room=d["source_zone"] if d["source_zone"] in rooms else None, target_room=int(d["target_zone"]), leaf=leaf.tolist())
+                source_room=d["source_zone"] if d["source_zone"] in rooms else None, target_room=int(d["target_zone"]), leaf=leaf.tolist(), inner=d.get("inner"))
             self.occupancy.add_or_toggle_edit("door", key, a.center, a.half_extents, a.yaw, open_state=False, caption=a.caption)
 
     def _is_neural_memory(self) -> bool:
