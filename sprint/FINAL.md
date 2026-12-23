@@ -46,3 +46,18 @@ Live on the card from 11:43 to 11:47, commit 526ea20, on a copy of the block: st
 - Next to test run 2, the same views: [turn.mp4](out/new_picture/turn.mp4), [walk.mp4](out/new_picture/walk.mp4), stills [turn.jpg](out/new_picture/turn.jpg), [walk.jpg](out/new_picture/walk.jpg).
 - Not solved: jagged edges and small holes against the sky, bent fronts within 5 m, blur right at a door.
 - Never voted on, not tested over 60 minutes, not tested in the second district.
+
+## Departures from `GOAL.md`
+
+- **The district is painted before play, not while the player explores.** A walking player covers 8 m in 6 s; the painter needs 15 to 24 s for one place. The plan was to paint the block when a new game starts, in about 30 minutes. That was never done in one go: Coral Mile was painted in several runs between midnight and 10:00, agents had single places painted again, and two places are left out for good (`left_out.json` of `block6_live`). The game loads the finished street. Painting an unplanned place during play worked once (board, row 13), not in test run 2.
+- **The engine walked the block before the test.** What it drew there is stored and shown again to the player.
+- **The first district is Coral Mile, a Miami-style street, not Calder Bend.** Calder Bend is the second district. It was made by the same command in 9 minutes, and only its street, shop and bathroom exist.
+- **The block is 48 x 40 m, not a few blocks.** In rooms the player is held within about 2 m of the painted spot, which can feel like an invisible wall.
+- **Training data.** EdenLive, the video model, lists unnamed "game-rendered videos" among its training data. `GOAL.md` bans footage from commercial games. Nothing was found that says which games.
+- **"Unplugged" was a process without a network**, not a pulled cable.
+- **People.** 1 of 10 voters, no first-time player, no reviewer for light.
+- With `direct=1` (not in the tested version) much of the picture is the stored painting itself, not the video model's frame.
+
+## Play it
+
+`/home/ironton/coding/same-street/sprint/play.sh`: W A S D to walk, mouse to look, E for doors, Esc to save and quit. The first picture takes about a minute and a half. It starts `block6_live` with the tested picture (`direct=1` off). No person has started it yet; the scripted player used the same game underneath.
