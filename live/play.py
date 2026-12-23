@@ -11,6 +11,7 @@ W A S D to walk, mouse or arrow keys to look, E to use a door, Esc to save and q
               `door` walks to the hardware store, opens it with E, goes in, looks round and comes out)
    grow=1 (places beyond what was painted are painted while you walk towards them, live/beyond.py)
    scout=1 (no window: the engine walks its own block and rooms, checks and remembers every frame, and saves; live/scout.py. scout=rooms or streets: only those)
+   wind=N (0 = clouds and leaves stand still, 1 = a sea breeze, live/weather.py)
    filmed=0 (switches off the phone camera look and the walker's sway, live/lens.py)
    record=1 (video and camera of every frame, for eval/)
 Every run writes live/out/runs/<time>_<mode>/: frames.jsonl, keys.jsonl (key change -> first frame drawn after it), run.json, sheet.jpg.
@@ -29,6 +30,7 @@ from live.gpu import gpu_lock
 from live.lens import Lens, sway
 from live.render import LiveRenderer, encode_prompt
 from live.scout import Scout
+from live.weather import Air
 from neural.film import Door, Painted, Recall, Walker
 from neural.lift import Lifter
 from neural.memory import fill_holes, look_pose
@@ -36,6 +38,7 @@ from world.context_router import ContextRouter
 from world.emergent import EmergentWorld
 from world.telemetry import TelemetryLogger
 
+WIND = float(G.get("wind", 0 if SCOUT else 1))
 FILMED, LENS = G.get("filmed", "0" if SCOUT else "1") == "1", Lens()
 SWING = 16                                                  # frames a door takes to open or shut
 FPS, WALK, TURN, MOUSE, REACH = 24, 1.4, 60.0, 0.12, 4.0    # frames/s, m/s, deg/s, deg/pixel, m from a painted spot (draw and keep)
@@ -134,9 +137,12 @@ class Street:
         self.rec, self.world = Recall(hint, lifter, hint.frames[0].K), world
         if getattr(world, "film", None) is not None: self.rec.film = world.film
         world.film = self.rec.film; self.walled = len(world.film.frames); self.w = Walker(R, self.rec, scene)
+        self.air = Air(hint.sky, blows=np.degrees(world.player.yaw) + 70, clouds=6 * WIND, leaves=WIND) if WIND else None
+        if self.air: self.rec.sky_hold = 0.55
 
     def step(self, poses, ahead, t, where, zone, inside):
         when = {id(p): t + i / FPS for i, p in enumerate(poses + ahead)}
+        if self.air: self.w.air = lambda rgb, depth, p: self.air(rgb, depth, p, self.rec.K, when[id(p)])
         over = (lambda rgb, depth, p: self.folk.over(rgb, depth, p, self.rec.K, when[id(p)], shadows=True)) if self.folk and not inside else None
         return self.w.step(poses, ahead=ahead, later=True, zone=zone, over=over, **where)
 

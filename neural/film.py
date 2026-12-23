@@ -214,6 +214,7 @@ class Recall:
         self.film = Film(hint.device, nearest)
         self.eye, self.every, self.refused = eye, every, 0
         self.doors, self._leaves = [], {}
+        self.sky_hold = 0.0         # how firmly a new place keeps to the shared sky: 0 lets the model make up its own clouds
         self.fov = float(2 * torch.rad2deg(torch.atan(self.K[0, 2] / self.K[0, 0])))
 
     @property
@@ -372,8 +373,11 @@ class Recall:
             sure = self._sure(b) & ~(a["known"]) & moved if b is not None else torch.zeros_like(known)
             return {"rgb": rgb, "seen": seen, "depth": depth, "known": known, "hold": torch.where(sure, b["sharp"], 0.0) if b is not None else torch.zeros_like(seen)}
         if hold:
-            return {"rgb": rgb, "seen": seen, "depth": depth, "known": known, "hold": torch.where(over & torch.isfinite(b["depth"]), b["sharp"], 0.0)}
+            return {"rgb": rgb, "seen": seen, "depth": depth, "known": known, "hold": self._held(b, over)}
         return {"rgb": rgb, "seen": torch.where(a["known"], a["sharp"], 0.0), "depth": depth, "known": known}
+
+    def _held(self, b, sure) -> torch.Tensor:
+        return torch.where(torch.isinf(b["depth"]), torch.where(b["known"], self.sky_hold, 0.0), torch.where(sure, b["sharp"], 0.0))
 
     @staticmethod
     def _sure(b) -> torch.Tensor:
@@ -384,7 +388,7 @@ class Recall:
         """The painted station alone, for the frames between two guides."""
         zones, allow_sky, doors = self.side(c2w, zones, allow_sky)
         b = self.painted(c2w, h, w, state, allow_sky, zones, doors, limit=8)
-        return {"rgb": fill_holes(b["rgb"], b["known"], b["depth"]).clamp(0, 1), "depth": b["depth"], "hold": torch.where(self._sure(b) & torch.isfinite(b["depth"]), b["sharp"], 0.0)}
+        return {"rgb": fill_holes(b["rgb"], b["known"], b["depth"]).clamp(0, 1), "depth": b["depth"], "hold": self._held(b, self._sure(b))}
 
     def wanted(self, c2w, state=None, zone=None) -> bool:
         d = self.film.distance(self.hint._t(c2w), state, None if zone is None else (zone,))
@@ -478,6 +482,7 @@ class Walker:
         """hold: noise level for what a painted station shows sharply in a new place. None draws all of it from noise."""
         self.hold, self.R, self.rec, self.scene, self.near, self.wait = hold, R, rec, scene, near, []
         self.last = None            # the last frames shown, when the encoder hasn't followed them
+        self.air = None             # air(rgb, depth, pose) -> rgb: wind in the clouds and leaves of what the model starts from
 
     def known(self, poses, state=None, zones=None) -> float:
         """Distance from the worst of these poses to the nearest stored frame of the same place, doors as they are now."""
@@ -517,7 +522,8 @@ class Walker:
         ahead = list(ahead) if ahead is not None else [poses[-1]] * 3
         folk = {}                                                       # frame -> where people are
         def paint(g, p, k=None):
-            pic = over(g["rgb"], g["depth"], p) if over else g["rgb"]
+            pic = self.air(g["rgb"], g["depth"], p) if self.air and allow_sky else g["rgb"]
+            pic = over(pic, g["depth"], p) if over else pic
             if isinstance(pic, tuple):
                 pic, folk[k] = pic
             return pic
