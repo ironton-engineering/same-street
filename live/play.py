@@ -31,6 +31,7 @@ from live.actors import Street as Passers
 from live.beyond import Beyond
 from live.car_shop import Shape
 from live.gpu import gpu_lock
+from live.heaven import mend
 from live.lens import Lens, sway
 from live.reach import limit
 from live.render import LiveRenderer, encode_prompt
@@ -245,7 +246,8 @@ with gpu_lock():
     if back and G.get("new") == "1": save.rename(save.with_name(f"{save.name}_{time.strftime('%Y%m%d_%H%M%S')}")); back = False
     if back: world = EmergentWorld.load(save, device="cuda", memory_cls=Painted); hint = world.memory; print(f"welcome back: {len(world.film.frames)} pictures of where you have been", flush=True)
     else:
-        hint = Painted.load(painted); world = EmergentWorld.from_spec(SPEC, device="cuda", memory=hint); world.hydrate_from_memory(snap_player_to_first=True)
+        hint = Painted.load(painted); print(f"sky: {100 * mend(hint.sky):.0f}% mended", flush=True)      # once: a saved world keeps the sky it had
+        world = EmergentWorld.from_spec(SPEC, device="cuda", memory=hint); world.hydrate_from_memory(snap_player_to_first=True)
         if beside("doors.json"): world.add_doors(json.loads(beside("doors.json").read_text()))
         else:
             for i in range(12 if hint.frames[0].spot is not None else 1): world.discover_doors(hint.frames[i], kf_id=i)     # a spot starts with its level views

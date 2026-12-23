@@ -674,6 +674,13 @@ class Walker:
             info["kept"] = self.settle(len(self.wait) - 6) if later else self.settle()          # a frame that is never stored is a place forgotten
         return f, info
 
+    def moving(self, g, p, allow_sky: bool):
+        """The guide with the wind in it. From a room only the sky seen through an open door moves, nothing that is green on a shelf."""
+        if not self.air or not (allow_sky or any(d.sky and d.turned(p) > 0 for d in self.rec.doors)):
+            return g["rgb"]
+        pic = self.air(g["rgb"], g["depth"], p)
+        return pic if allow_sky else torch.where(torch.isinf(g["depth"])[..., None], pic, g["rgb"])
+
     def _step(self, poses, ahead=None, state=None, zone=None, zones=None, allow_sky=True, over=None) -> tuple[torch.Tensor, dict]:
         """poses: one per frame, 8 (5 the first time). ahead: the next 3 expected poses.
 
@@ -685,7 +692,7 @@ class Walker:
         ahead = list(ahead) if ahead is not None else [poses[-1]] * 3
         folk = {}                                                       # frame -> where people are
         def paint(g, p, k=None):
-            pic = self.air(g["rgb"], g["depth"], p) if self.air and allow_sky else g["rgb"]
+            pic = self.moving(g, p, allow_sky)
             pic = over(pic, g["depth"], p) if over else pic
             if isinstance(pic, tuple):
                 pic, who = pic

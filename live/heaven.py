@@ -29,7 +29,10 @@ def mend(sky, grain: float = 0.17 / 255, passes: int = 3) -> float:
     cloud = _wrap((low - _wrap(low, 9)).abs(), 4)                                              # a painted sky has grain, a smear has none; and clouds stand against blue
     good = _wrap(((fine > grain) & (seen > 0.5)).float(), 5) * (0.5 + (cloud * 12).clamp(max=1.0))
     c = F.avg_pool2d(sky.rgb.permute(2, 0, 1)[None].float() / 255, SCALE)
-    dirt = ((c.mean(1, keepdim=True) < 0.74) & (c[:, 2:] - c[:, :1] < 0.2)).float()           # grey and dark: the rest of a house or a crown, not sky
+    light, tint = c.mean(1, keepdim=True), c[:, 2:] - c[:, :1]                                 # everything in a sky lies between its blue and its white;
+    blue, white = tint >= tint[seen > 0.5].quantile(0.85), light >= light[seen > 0.5].quantile(0.97)
+    (l0, t0), (l1, t1) = ((float(light[q].median()), float(tint[q].median())) for q in (blue, white))
+    dirt = ((tint < t0 + (light - l0) * (t1 - t0) / max(l1 - l0, 1e-3) - 0.07) & (light < l1 - 0.1)).float()     # greyer than that is the rest of a house or a crown
     clean = 1 - F.max_pool2d(F.pad(F.pad(dirt, (4, 4, 0, 0), mode="circular"), (0, 0, 4, 4)), 9, 1)
     good = good * clean
     rows = torch.arange(good.shape[2], device=lum.device)
