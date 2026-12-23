@@ -20,6 +20,7 @@ W A S D to walk, mouse or arrow keys to look, E to use a door, Esc to save and q
    faint=0 (painted surfaces right in front of the eye and in rooms no longer keep their layout where they are blurred, neural/film.py `Recall.faint`)
    home=N (metres round a painted place in which its painted pictures win over the walked ones on every visit; 1, 0 = never, neural/film.py `Recall.home`)
    detail=1 (what is smaller than a few pixels comes from the painting, where frame and painting show the same, live/detail.py)
+   codec=full (the full Wan autoencoder instead of the small one: finer everywhere, people too, but slow, live/codec.py)
    folk=0 (rough shapes instead of painted people)   alive=N (noise level painted people start from)
    record=1 (video and camera of every frame, for eval/)
 Every run writes live/out/runs/<time>_<mode>/: frames.jsonl, keys.jsonl (key change -> first frame drawn after it), run.json, sheet.jpg.
@@ -260,7 +261,7 @@ with gpu_lock():
     for a in ContextRouter.from_spec(SPEC).anchors if MODE == "walk" else []:
         if a.kind == "interior": texts[a.zone_id] = a.prompt.replace("Unedited documentary photograph.", "").strip() + " Unedited documentary video, first-person walking view."
     for v in texts.values(): encode_prompt(v)                                  # now, while the 11 GB text encoder still fits
-    R.set_prompt(scene); R.to_gpu(); lifter = Lifter() if MODE == "walk" else None; back = save is not None and (save / "emergent_state.json").exists()
+    R.codec = G.get("codec", "small"); R.set_prompt(scene); R.to_gpu(); lifter = Lifter() if MODE == "walk" else None; back = save is not None and (save / "emergent_state.json").exists()
     if back and G.get("new") == "1": save.rename(save.with_name(f"{save.name}_{time.strftime('%Y%m%d_%H%M%S')}")); back = False
     if back: world = EmergentWorld.load(save, device="cuda", memory_cls=Painted); hint = world.memory; print(f"welcome back: {len(world.film.frames)} pictures of where you have been", flush=True)
     else:

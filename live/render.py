@@ -60,6 +60,8 @@ def level_map(masks, base: float, first: bool) -> torch.Tensor:
 
 
 class LiveRenderer:
+    codec = "small"             # or "full", set before `to_gpu`: the full Wan autoencoder, live/codec.py
+
     def __init__(self, chunk: int = 3, window: int = 18, sink: int = 6, start=625.0, seed: int = 0, commit: str = "step", fast: bool = True):
         """Reads the weights into RAM; `.to_gpu()` moves them over, so the GPU lock can be taken in between.
 
@@ -83,7 +85,11 @@ class LiveRenderer:
         self.dino.to("cuda")
         c = Path(__file__).resolve().parent / "colour.pt"
         self.colour = {k: v.to("cuda") for k, v in torch.load(c).items()} if c.exists() else None
-        self.tae, self.look = TAE(), TAE()      # the second one encodes stored pictures without disturbing the walk
+        if self.codec == "full":
+            from live.codec import Full
+            self.tae = Full(); self.look = self.tae.another()
+        else:
+            self.tae, self.look = TAE(), TAE()  # the second one encodes stored pictures without disturbing the walk
         return self
 
     def set_prompt(self, text: str):

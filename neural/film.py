@@ -736,6 +736,8 @@ class Walker:
         R, first = self.R, self.R.at == 0
         far, kw = self.known(poses, state, zones), dict(state=state, zones=zones, allow_sky=allow_sky)
         ahead = list(ahead) if ahead is not None else [poses[-1]] * 3
+        whole = getattr(R.tae, "whole", False)                          # the full codec (live/codec.py) reads all pictures of this chunk and none ahead
+        skip = 0 if first or whole else 3
         folk = {}                                                       # frame -> where people are
         def paint(g, p, k=None):
             pic = self.moving(g, p, allow_sky)
@@ -748,7 +750,7 @@ class Walker:
         moved = 100 <= far <= 100 + self.near or far <= self.near and any(d.turn for d in self.rec.doors)
         if far <= self.near or moved:
             # The encoder looks 3 frames ahead, so after the first chunk it never uses this chunk's first 3 pictures.
-            at = list(poses) + ahead if first else list(poses[3:]) + ahead
+            at = list(poses[skip:]) + ([] if whole else ahead)
             see = lambda p: self.rec.guide(p, quick=not moved, again=not moved and self.rec.at_home(p, self.rec.side(p, zones)[0]), **kw)
             g = [see(p) for p in at]
             if not moved:
@@ -756,27 +758,28 @@ class Walker:
             pics = torch.stack([paint(x, p, k) for k, (x, p) in enumerate(zip(g, at))])
             n = len(poses)
             if not first and self.last is not None:                     # coming from drawn frames: let the encoder catch up
-                lead = torch.stack([paint(see(p), p) for p in poses[:3]])
+                lead = None if whole else torch.stack([paint(see(p), p) for p in poses[:3]])
                 R.tae.follow(self.last, lead)
             self.last = None
-            z = R.tae.encode(pics[:n], pics[n:]) if first else R.tae.encode(torch.cat([pics[:3], pics[:5]]), pics[5:])
-            c = R.control(pics[:n] if first else torch.cat([pics[:3], pics[:5]]))
-            level = levels(g[:n] if first else [g[0]] * 3 + g[:5], first, SURE)
+            z = R.tae.encode(pics) if whole else R.tae.encode(pics[:n], pics[n:]) if first else R.tae.encode(torch.cat([pics[:3], pics[:5]]), pics[5:])
+            c = R.control(pics[:n] if not skip else torch.cat([pics[:3], pics[:5]]))
+            own = g[:n] if not skip else [g[0]] * 3 + g[:5]
+            level = levels(own, first, SURE)
             # A few unsure patches are not worth another pass over the whole picture.
             top = 0.625 if float((level > 0.5).float().mean()) > 0.05 else SURE
             R.sig, level = (list(NEW), level) if moved else ([top], level.clamp(max=top))
             if moved:                                                   # what the painted pictures show in the doorway is only drawn over
-                t = torch.nn.functional.avg_pool2d(torch.stack([x.get("hold", torch.zeros_like(x["seen"])) for x in (g[:n] if first else [g[0]] * 3 + g[:5])])[:, None], 32)[:, 0]
+                t = torch.nn.functional.avg_pool2d(torch.stack([x.get("hold", torch.zeros_like(x["seen"])) for x in own])[:, None], 32)[:, 0]
                 t = torch.cat([t[:1], t[1:].unflatten(0, (-1, 4)).amin(1)]) if first else t.unflatten(0, (-1, 4)).amin(1)
                 level = torch.where(t > 0.7, level.clamp(max=SURE), torch.where(t > 0.4, level.clamp(max=0.625), level))
             if folk:                                                    # figures become people only from a high noise level
-                m = by_patch(torch.stack([folk[k] for k in range(len(at))])[: n if first else 5])
-                m = torch.cat([m[:1], m[1:].unflatten(0, (-1, 4)).amax(1)]) if first else torch.stack([m[0], m[1:5].amax(0)])
+                m = by_patch(torch.stack([folk[k] for k in range(len(at))])[: n - skip])
+                m = torch.cat([m[:1], m[1:].unflatten(0, (-1, 4)).amax(1)]) if first else m.unflatten(0, (-1, 4)).amax(1) if whole else torch.stack([m[0], m[1:5].amax(0)])
                 level = torch.where(m > 0, m, level)
             f = R.tae.decode(R.step(z, c, level))
             if not moved:
                 return f, {"recalled": True, "far": far, "passes": 1, "kept": 0}
-            self._keep([(k, g[k if first else k - 3]) for k in (range(0, n, 4) if first else range(3, n, 4))], f, poses, folk if first else {k + 3: m for k, m in folk.items()}, state, zone, zones, allow_sky, over)
+            self._keep([(k, g[k - skip]) for k in (range(0, n, 4) if first else range(3, n, 4))], f, poses, {k + skip: m for k, m in folk.items() if k is not None}, state, zone, zones, allow_sky, over)
             return f, {"recalled": False, "far": far - 100 if far >= 100 else far, "passes": len(NEW), "kept": 0, "moved": True}
         n, at = len(poses), list(range(0, len(poses), 4) if first else range(3, len(poses), 4))
         g = [self.rec.guide(poses[k], hold=self.hold is not None, **kw) for k in at]
@@ -784,7 +787,7 @@ class Walker:
         self._anchor([(x, q, folk.get(k)) for x, q, k in zip(g, look, at)])
         # What a station holds sharply starts from its picture, all else from noise. Only the station is ever copied, never a drawn frame.
         if self.hold is not None and max(float((x["hold"] > (0.25 if self.rec.faint else 0.45)).float().mean()) for x in g) > 0.02:
-            every, need = list(poses) + ahead, range(0 if first or self.last is not None else 3, n + 3)
+            every, need = list(poses) + ahead, range(0 if whole or first or self.last is not None else 3, n + 3 * (not whole))
             full = dict(zip(at, zip(g, look)))
             b = {k: full[k][0] for k in full}
             straight = "look" in self.cuts and float((np.asarray(every[at[-1]])[:3, 2] * np.asarray(every[-1])[:3, 2]).sum()) > np.cos(np.radians(1.5))
@@ -796,13 +799,13 @@ class Walker:
             pic = {k: full[k][1] if k in full else paint(b[k], every[k], k) for k in need}
             stack = lambda ks: torch.stack([pic[k] for k in ks])
             if not first and self.last is not None:
-                R.tae.follow(self.last, stack(range(3)))
-            z = R.tae.encode(stack(range(n) if first else [3] * 3 + list(range(3, n))), stack(range(n, n + 3)))
-            t = torch.nn.functional.avg_pool2d(torch.stack([b[k]["hold"] for k in (range(n) if first else range(3, n))])[:, None], 32)[:, 0]
-            t = torch.cat([t[:1], t[1:].unflatten(0, (-1, 4)).amin(1)]) if first else torch.stack([t[0], t[1:].amin(0)])
+                R.tae.follow(self.last, None if whole else stack(range(3)))
+            z = R.tae.encode(stack(range(n) if not skip else [3] * 3 + list(range(3, n))), None if whole else stack(range(n, n + 3)))
+            t = torch.nn.functional.avg_pool2d(torch.stack([b[k]["hold"] for k in range(skip, n)])[:, None], 32)[:, 0]
+            t = torch.cat([t[:1], t[1:].unflatten(0, (-1, 4)).amin(1)]) if first else t.unflatten(0, (-1, 4)).amin(1) if whole else torch.stack([t[0], t[1:].amin(0)])
             level = torch.where(t > 0.7, self.hold, torch.where(t > 0.4, 0.625, torch.where(t > 0.25, PEOPLE, 1.0) if self.rec.faint else 1.0))
             if folk:
-                m = by_patch(torch.stack([torch.stack([folk[k] for k in ks if k in folk]).amax(0) for ks in ([range(1), range(1, 5)] if first else [range(3, 4), range(4, 8)])]), 12)
+                m = by_patch(torch.stack([torch.stack([folk[k] for k in ks if k in folk]).amax(0) for ks in ([range(1), range(1, 5)] if first else [range(skip, 4), range(4, 8)])]), 12)
                 level = torch.where(m > 0, m, level)
             free = float((level > 0.625).float().mean())                # the share nobody has painted, or where a rough figure stands
             if "pass" in self.cuts and not first and free < 0.05 and not (folk and float(m.max()) > 0.625):
