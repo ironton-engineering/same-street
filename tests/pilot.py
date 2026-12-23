@@ -111,7 +111,7 @@ class Pilot:
             for dx in (-1, 0, 1):
                 for dy in (-1, 0, 1):
                     b = (a[0] + dx, a[1] + dy); c = cost[a] + math.hypot(dx, dy)
-                    if (dx or dy) and c < cost.get(b, 1e9) and self.free(b[0] * .25, b[1] * .25, seen): cost[b], back[b] = c, a; heapq.heappush(open_, (c + 1.2 * far(b), b))
+                    if (dx or dy) and c < cost.get(b, 1e9) and self.free(b[0] * .25, b[1] * .25, seen) and (c := c + .5 * sum(not self.free((b[0] + i) * .25, (b[1] + j) * .25, seen) for i, j in ((1, 0), (-1, 0), (0, 1), (0, -1)))) < cost.get(b, 1e9): cost[b], back[b] = c, a; heapq.heappush(open_, (c + 1.2 * far(b), b))
         return None
 
     def go(self, goal, name="", limit=None, exact=True, direct=False):
@@ -122,7 +122,7 @@ class Pilot:
             if d < .7: aim = goal
             else:
                 if path is None or stuck > 1: path = [goal] if direct else self.route(goal) or [goal]; plans += 1; stuck = 0
-                while len(path) > 1 and np.linalg.norm(path[0] - self.xy()) < .6: path.pop(0)
+                while len(path) > 1 and np.linalg.norm(path[0] - self.xy()) < (.6 if plans < 3 else .15): path.pop(0)       # stuck before: follow the way exactly instead of cutting corners
                 aim = path[0] if np.linalg.norm(path[0] - self.xy()) > .1 else goal
             v = aim - self.xy(); err = wrap(math.degrees(math.atan2(v[1], v[0])) - self.yaw()); near = np.linalg.norm(v)
             if abs(err) > (30 if d > .7 else 3): yield 0, float(np.clip(err, -20, 20)), False; continue

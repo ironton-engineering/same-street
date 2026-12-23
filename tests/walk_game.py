@@ -1,8 +1,9 @@
 """One command: walk the real route in the real game, then say pass, fail or not tested for each of the 17 requirements, with pictures.
 
-  neural/.venv/bin/python tests/walk_game.py [plan=quick|route|full] [street=<folder>] [out=<folder>] [play.py options, e.g. people=6]
+  neural/.venv/bin/python tests/walk_game.py [plan=shop|quick|route|full] [street=<folder>] [out=<folder>] [play.py options, e.g. people=6]
   neural/.venv/bin/python tests/walk_game.py judge=<run folder>          judge a recorded run again
 
+shop   look round, the shop and bathroom doors, back, then a second process that loads the save      about 8 minutes
 quick  look round, 16 m out and back, shop, bathroom, the same again                      about 5 minutes
 route  the six steps of the walk test, café and laundry too, then a second process that loads the save      about 20 minutes
 full   route, back after 5 minutes away and after 30, keep going to minute 60, then the second process
@@ -31,6 +32,7 @@ from eval.broken import paint  # noqa: E402
 from eval.metrics import DEV, LPIPS, card, exposure, flicker, revisit, rigid  # noqa: E402
 
 PLANS = {"quick": ("start,shop:first,straight:first:16,start:return,shop:return,start:again,doors:return", None),
+         "shop": ("start,shop:first,start:return,shop:return,doors:return", "start:reload,shop:reload,doors:reload"),
          "route": ("start,push,shop:first,block_rooms:first,start:return,shop:return,doors:return,block:return,start:last", "start:reload,shop:reload,doors:reload,block:reload"),
          "full": ("start,push,shop:first,block_rooms:first,start:return,shop:return,doors:return,away:out:5,start:after5,shop:after5,doors:after5,away:out:30,start:after30,shop:after30,doors:after30,until:60,start:last", "start:reload,shop:reload,doors:reload,block:reload")}
 NAMES = dict(E1="generated, not assembled", E2="second district", P1="layout stays", P2="20 objects unchanged", P3="doors stay as left", P4="same after 5 and 30 minutes", P5="same after reload", C1="solid", C2="space adds up", C3="nothing melts or pops", C4="light agrees", R1="looks filmed", R2="quality does not drift", R3="feels alive", K1="playable", K2="continuous for 60 minutes", M1="offline")
