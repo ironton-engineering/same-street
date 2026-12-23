@@ -72,7 +72,7 @@ class Beyond:
         o = self.spots.along((*map(float, q), eye), head, self.scene, seeds=(len(self.at),), zone=zone)
         f = self.world.field(zone)
         for k in self.hint.frames[n:]:
-            f.ingest_depth_frame(k.depth.float().cpu().numpy(), k.c2w.cpu().numpy(), k.K.cpu().numpy(), confidence=k.own.float().cpu().numpy(), stride=8, max_depth=14.0, min_confidence=.5, carve_freespace=False)
+            f.ingest_depth_frame(k.depth.float().cpu().numpy(), k.c2w.cpu().numpy(), k.K.cpu().numpy(), confidence=k.own.float().cpu().numpy(), stride=8, max_depth=14.0, min_confidence=.5, carve_freespace=False, allow=self.world.off_body)
         return dict(at=[round(float(v), 1) for v in q], spot=o["spot"], same=round(o["same"], 1), seconds=round(time.time() - t, 1))
 
     def close(self):

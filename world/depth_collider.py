@@ -148,11 +148,12 @@ class SparseOccupancyField:
         carve_freespace: bool = True,
         require_confirmation: bool = False,
         view_group: Any = None,
+        allow: Any = None,
     ) -> dict[str, int]:
         """Fuse a single neural metric depth frame into the emergent sparse voxel field.
 
         Applies strict mirror/glass/discontinuity filtering so raw monocular depth spikes cannot
-        create phantom walls.
+        create phantom walls. allow: world points -> which of them may be added at all.
         """
         d_full = np.asarray(depth, dtype=np.float32)
         h, w = d_full.shape
@@ -225,6 +226,8 @@ class SparseOccupancyField:
             valid &= good_n
             use_n = n_geom
 
+        if allow is not None and valid.any():
+            valid[valid] = allow(pts_w[valid])
         valid_pts = pts_w[valid]
         valid_n = use_n[valid]
         valid_c = conf_sub[valid]

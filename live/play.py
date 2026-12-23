@@ -137,7 +137,7 @@ class Spot:
 
 
 class Street:
-    """walk: recall what was seen, draw and remember the rest, and grow the walls along with it."""
+    """walk: recall what was seen, draw and remember the rest. Walls come from the painted places, never from the frames drawn (world.absorb)."""
 
     def __init__(self, hint, lifter, scene, world, folk=None):
         self.folk = folk
@@ -180,8 +180,7 @@ class Street:
         if busy: self.w.settle(1)
         while self.w.wait and spare > 0.1: t = time.perf_counter(); self.w.settle(1); spare -= time.perf_counter() - t
         for f in self.rec.film.frames[self.walled:]:
-            if hasattr(self.world, "absorb"): self.world.absorb(f); self.walled += 1; continue
-            self.world.occupancy.ingest_depth_frame(f.depth.float().cpu().numpy(), f.c2w.cpu().numpy(), f.K.cpu().numpy(), confidence=f.own.float().cpu().numpy(), stride=8, max_depth=14.0, min_confidence=.5); self.walled += 1
+            self.world.absorb(f); self.walled += 1                             # adds walls only round places painted during play
         return busy
 
 

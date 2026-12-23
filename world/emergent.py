@@ -126,6 +126,11 @@ class EmergentWorld:
         self.player = player or EmergentPlayer(pos=[0.0, -20.0, 0.0], yaw=math.pi * 0.5, pitch=0.0)
         self._last_intent: str = ""
         self._prev_c2w: np.ndarray | None = None
+        self._painted: dict[int | None, np.ndarray] = {}    # where the painted pictures were taken from: {room, None outdoors: n x 2}
+        self._painted_frames = 0                            # how many of the memory's pictures those are; later ones were painted during play
+        self._body: set[tuple[int, int]] = set()            # ground the player's body has been on, in voxels
+        self._body_at, self._body_codes = None, None
+        self._doors_given = False                           # the painter said where the doors are, so none are looked for in play
         self._tag_legacy_frames(self.memory)
 
     def _tag_legacy_frames(self, store):
@@ -198,6 +203,7 @@ class EmergentWorld:
         """Doors the block painter found (doors.json of neural/block.py), all shut: center, normal pointing out of the room, half_width, height,
         source_zone (a street or the room the door is in) and target_zone, the room behind it."""
         rooms = {a.zone_id for a in self.router.anchors if a.kind == "interior"}
+        self._doors_given = self._doors_given or bool(found)
         for d in found:
             n, mid, tall, hw = np.asarray(d["normal"][:2], dtype=float), np.asarray(d["center"], dtype=float), float(d["height"]), float(d["half_width"])
             n /= np.hypot(*n)
@@ -595,8 +601,55 @@ class EmergentWorld:
         else:
             self._door_next = scan  # at most one running and one pending
 
+    COVER = 14.0        # metres round a painted spot in which its pictures say what is solid (hydrate_from_memory looks as far)
+
+    def _place(self, zone) -> int | None:
+        """The key of the walls a zone belongs to: a room, or None for everything outdoors."""
+        return zone if self.field(zone) is not self.occupancy else None
+
+    def painted_from(self, frames) -> None:
+        """These pictures say what is solid from now on (all that were painted before play began)."""
+        at: dict = {}
+        for f in frames:
+            c, zone = (f["c2w"], f.get("zone")) if isinstance(f, dict) else (f.c2w, getattr(f, "zone", None))
+            at.setdefault(self._place(zone), set()).add(tuple(np.round(self._array(c).reshape(4, 4)[:2, 3].astype(float), 2)))
+        self._painted, self._painted_frames = {k: np.array(sorted(v)) for k, v in at.items()}, len(frames)
+
+    def _stand(self) -> None:
+        """Remember the ground under the player's body."""
+        x, y = self.player.pos[:2]
+        if self._body_at is not None and math.dist(self._body_at, (x, y)) < 0.04:
+            return
+        v, r = self.occupancy.voxel_size, self.player.radius + 0.02
+        for i in range(math.floor((x - r) / v), math.floor((x + r) / v) + 1):
+            for j in range(math.floor((y - r) / v), math.floor((y + r) / v) + 1):
+                if math.hypot(max(i * v - x, 0.0, x - (i + 1) * v), max(j * v - y, 0.0, y - (j + 1) * v)) < r:
+                    self._body.add((i, j))
+        self._body_at, self._body_codes = (x, y), None
+
+    def off_body(self, pts) -> np.ndarray:
+        """Which of these points do not stand where the player has walked. The floor there may still be seen."""
+        if self._body_codes is None:
+            b = np.array(sorted(self._body), dtype=np.int64).reshape(-1, 2)
+            self._body_codes = (b[:, 0] + (1 << 20) << 21) + b[:, 1] + (1 << 20)
+        k = np.floor(np.asarray(pts, dtype=float)[:, :2] / self.occupancy.voxel_size).astype(np.int64)
+        return ~np.isin((k[:, 0] + (1 << 20) << 21) + k[:, 1] + (1 << 20), self._body_codes) | (np.asarray(pts)[:, 2] < self.player.pos[2] + 0.15)
+
+    def _may_grow(self, zone):
+        """What a video frame may add to the walls of its place: nothing where a painted place says what is there, only what lies round a place
+        painted during play, and never anything the player has walked through. -> a test for points, or None if there is nothing to add"""
+        if not self._painted:
+            return self.off_body
+        place, frames = self._place(zone), getattr(self.memory, "frames", [])
+        new = {tuple(np.round(self._array(f.c2w)[:2, 3].astype(float), 2)) for f in frames[self._painted_frames:] if self._place(getattr(f, "zone", None)) == place}
+        old = self._painted.get(place)
+        if not new or place is not None and old is not None:
+            return None
+        near = lambda p, at: (np.hypot(*np.moveaxis(p[:, None, :2] - np.array(at)[None], 2, 0)) < self.COVER).any(1)
+        return lambda p: near(p, sorted(new)) & ~(near(p, old) if old is not None else False) & self.off_body(p)
+
     def absorb(self, frame):
-        """Add static depth evidence. A new video frame must never erase an established wall."""
+        """Add static depth evidence, where `_may_grow` lets it. A new video frame must never erase an established wall."""
         self._finish_door_scan()
         if not getattr(frame, "trust", True) or frame.zone not in self.visible_zone_ids():
             return {"accepted": False}
@@ -609,11 +662,14 @@ class EmergentWorld:
         actor = getattr(frame, "dynamic_mask", None)
         if actor is not None:
             own = np.where(self._array(actor), 0, own)
-        if own.any():
+        if own.any() and not self._doors_given:
             self._queue_door_scan(frame, d, own, c, K)
+        allow = self._may_grow(frame.zone)
+        if allow is None:
+            return {"accepted": False}
         stats = self.field(frame.zone).ingest_depth_frame(
             d, c, K, confidence=own, stride=8, carve_freespace=False,
-            require_confirmation=True, view_group=(frame.zone, tuple(sorted(state.items()))))
+            require_confirmation=True, view_group=(frame.zone, tuple(sorted(state.items()))), allow=allow)
         return {"accepted": stats["accepted_pts"] > 0, **stats}
 
     def step(self, input: EmergentInput | dict[str, Any] | None, dt: float) -> dict[str, Any]:
@@ -682,6 +738,7 @@ class EmergentWorld:
                 pz = floor_z
 
         pl.pos = [float(px), float(py), float(pz)]
+        self._stand()
         ctx = self.router.route(room_id=self.player.room_id,
             pos_xyz=pl.pos,
             yaw=pl.yaw,
@@ -853,6 +910,7 @@ class EmergentWorld:
                     )
                 total_affs += len(new_affs)
 
+        self.painted_from(src_frames)
         if snap_player_to_first and first_c2w is not None:
             cam = first_c2w[:3, 3]
             fwd = first_c2w[:3, 2]
@@ -1213,12 +1271,14 @@ class EmergentWorld:
             occ_meta, occ_arrs = self.occupancy.serialize()
             for z, f in self.rooms.items():
                 occ_arrs |= {f"room{z}_{k}": v for k, v in f.serialize()[1].items()}
+            occ_arrs["body"] = np.array(sorted(self._body), dtype=np.int32).reshape(-1, 2)
             state = {
                 "schema": "emergent_world_v0.4",
                 "has_film": film is not None,
                 "memory_backend": "neural_memory" if self._is_neural_memory() else "emergent_projector",
                 "player": asdict(self.player),
                 "last_intent": self._last_intent,
+                "doors_given": self._doors_given,
                 "router": self.router.serialize(),
                 "occupancy": occ_meta,
                 "rooms": sorted(self.rooms),
@@ -1260,6 +1320,7 @@ class EmergentWorld:
             occupancy = SparseOccupancyField.deserialize(state["occupancy"], occ_arrs)
             rooms = {z: SparseOccupancyField.deserialize(state["occupancy"], {k: occ_arrs[f"room{z}_{k}"] for k in ("occ_coords", "occ_vals")})
                      for z in state.get("rooms", [])}
+            body = occ_arrs["body"].tolist() if "body" in occ_arrs else []
         if memory is not None:
             mem = memory
         elif memory_cls is not None:
@@ -1293,7 +1354,9 @@ class EmergentWorld:
             player=player,
             device=device,
         )
-        w.rooms = rooms
+        w.rooms, w._body, w._doors_given = rooms, {tuple(q) for q in body}, bool(state.get("doors_given", False))
+        if hasattr(mem, "frames"):
+            w.painted_from(mem.frames)
         if state.get("has_film"):
             from neural.film import Film
             w.film = Film.load(p / "film", device=device)
