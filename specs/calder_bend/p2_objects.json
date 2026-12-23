@@ -1,0 +1,167 @@
+{
+  "district": "calder_bend",
+  "description": "20 fixed, visually unmistakable objects across Calder Bend for MVP requirement P2.",
+  "objects": [
+    {
+      "id": "P2_01",
+      "name": "kestrel_fascia_sign",
+      "zone": "tram_street",
+      "class": "sign_proxy",
+      "placement": "above_hardware_front_door",
+      "caption": "Hand-painted dark green enamel shop fascia sign reading 'KESTREL & SONS IRONMONGERS' in faded gold serif lettering."
+    },
+    {
+      "id": "P2_02",
+      "name": "tram_street_postbox",
+      "zone": "tram_street",
+      "class": "fixture_proxy",
+      "placement": "sidewalk_west_of_hardware_shop",
+      "caption": "Cast-iron Victorian cylindrical street pillar postbox painted deep rust-red with weathered black cap."
+    },
+    {
+      "id": "P2_03",
+      "name": "tram_stop_shelter_sign",
+      "zone": "tram_street",
+      "class": "sign_proxy",
+      "placement": "south_sidewalk_tram_street",
+      "caption": "Cast-iron dark green tram stop signpost and timetable board with yellow enamel plaque reading 'ROUTE 4 — MILL WHARF'."
+    },
+    {
+      "id": "P2_04",
+      "name": "hardware_chalk_aframe",
+      "zone": "tram_street",
+      "class": "sign_proxy",
+      "placement": "sidewalk_beside_hardware_door",
+      "caption": "Weathered oak A-frame pavement sign with hand-written chalk lettering reading 'PARAFFIN · KEYS CUT · ROPE'."
+    },
+    {
+      "id": "P2_05",
+      "name": "mill_lane_iron_bollard",
+      "zone": "tram_street",
+      "class": "fixture_proxy",
+      "placement": "corner_tram_street_mill_lane",
+      "caption": "Heavy dark green cast-iron street bollard with a tarnished brass dome cap guarding the entrance to Mill Lane."
+    },
+    {
+      "id": "P2_06",
+      "name": "hardware_oak_counter_till",
+      "zone": "hardware_shop",
+      "class": "furniture_proxy",
+      "placement": "interior_west_side",
+      "caption": "Long worn oak service counter topped with a heavy brass vintage mechanical cash till and brown string twine spool."
+    },
+    {
+      "id": "P2_07",
+      "name": "hardware_paint_tin_rack",
+      "zone": "hardware_shop",
+      "class": "furniture_proxy",
+      "placement": "interior_east_wall",
+      "caption": "Floor-to-ceiling timber shelving unit packed with colourful tins of 'Calder Coat' gloss paint in ochre, slate, and forest green."
+    },
+    {
+      "id": "P2_08",
+      "name": "hardware_tool_pegboard",
+      "zone": "hardware_shop",
+      "class": "fixture_proxy",
+      "placement": "interior_north_wall",
+      "caption": "Perforated brown pegboard tool wall hanging hand saws, claw hammers, brass spirit levels, and coiled hemp rope."
+    },
+    {
+      "id": "P2_09",
+      "name": "hardware_bolt_bin_cabinet",
+      "zone": "hardware_shop",
+      "class": "furniture_proxy",
+      "placement": "interior_center_rear",
+      "caption": "Galvanised steel compartmentalised nail-and-bolt bin cabinet with small handwritten white paper price cards."
+    },
+    {
+      "id": "P2_10",
+      "name": "bathroom_wc_plaque",
+      "zone": "hardware_shop",
+      "class": "sign_proxy",
+      "placement": "beside_bathroom_door",
+      "caption": "Small rectangular white-and-black enamel wall plaque with a black arrow reading 'STAFF & CUSTOMER W.C.'."
+    },
+    {
+      "id": "P2_11",
+      "name": "bathroom_pedestal_sink",
+      "zone": "bathroom",
+      "class": "fixture_proxy",
+      "placement": "bathroom_west_wall",
+      "caption": "Chipped white porcelain pedestal washbasin with twin tarnished brass crosshead taps and a bar of green soap."
+    },
+    {
+      "id": "P2_12",
+      "name": "bathroom_misted_mirror",
+      "zone": "bathroom",
+      "class": "fixture_proxy",
+      "placement": "bathroom_above_sink",
+      "tags": ["mirror"],
+      "caption": "Foxed, gently steam-misted rectangular glass mirror in a dark stained wooden frame mounted above the washbasin."
+    },
+    {
+      "id": "P2_13",
+      "name": "bathroom_high_cistern_toilet",
+      "zone": "bathroom",
+      "class": "fixture_proxy",
+      "placement": "bathroom_north_wall",
+      "caption": "White ceramic toilet with a dark mahogany seat and high-level wall-mounted cistern with a hanging brass pull-chain."
+    },
+    {
+      "id": "P2_14",
+      "name": "quay_mooring_bollard",
+      "zone": "quay_street",
+      "class": "fixture_proxy",
+      "placement": "river_parapet_edge",
+      "caption": "Heavy rusted cast-iron riverside mooring bollard with a thick coil of damp hemp hawser rope on the stone quay."
+    },
+    {
+      "id": "P2_15",
+      "name": "cafe_fascia_sign",
+      "zone": "quay_street",
+      "class": "sign_proxy",
+      "placement": "above_cafe_front_door",
+      "caption": "Cream-and-navy painted timber shop fascia sign reading 'ALDER & STEAM ROASTERS' beneath a striped canvas awning."
+    },
+    {
+      "id": "P2_16",
+      "name": "cafe_copper_espresso_counter",
+      "zone": "cafe",
+      "class": "furniture_proxy",
+      "placement": "cafe_rear_counter",
+      "caption": "Slate-topped café counter holding a gleaming polished copper espresso machine and a glass pastry bell jar."
+    },
+    {
+      "id": "P2_17",
+      "name": "laundry_fascia_sign",
+      "zone": "ferry_row",
+      "class": "sign_proxy",
+      "placement": "above_laundry_front_door",
+      "caption": "Turquoise-and-white vintage painted shopfront sign reading 'FERRY ROW COIN LAUNDRY — OPEN'."
+    },
+    {
+      "id": "P2_18",
+      "name": "laundry_washer_bank",
+      "zone": "laundry",
+      "class": "furniture_proxy",
+      "placement": "laundry_side_wall",
+      "caption": "Row of four brushed-steel commercial front-loading washing machines with dark circular glass porthole doors."
+    },
+    {
+      "id": "P2_19",
+      "name": "viaduct_bridge_17_plate",
+      "zone": "mill_lane",
+      "class": "sign_proxy",
+      "placement": "railway_viaduct_pier",
+      "caption": "Bolted black-and-white cast-iron railway bridge identification plate reading 'BRIDGE 17 · CALDER LINE' on dark brickwork."
+    },
+    {
+      "id": "P2_20",
+      "name": "mill_ghost_sign_mural",
+      "zone": "mill_lane",
+      "class": "sign_proxy",
+      "placement": "mill_exterior_brick_wall",
+      "caption": "Faded cream painted ghost-sign advertisement weathered into red mill brickwork reading 'THORNE & HALE WOOLLEN SPINNERS — EST. 1894'."
+    }
+  ]
+}

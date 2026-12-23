@@ -1,0 +1,58 @@
+{
+ "sources": {
+  "bristol": {
+   "url": "https://upload.wikimedia.org/wikipedia/commons/c/ca/Walking_in_BRISTOL_-_UK_-_4K_60fps_%28UHD%29.webm?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+   "page": "https://commons.wikimedia.org/wiki/File:Walking_in_BRISTOL_-_UK_-_4K_60fps_(UHD).webm",
+   "seconds": 3360.181,
+   "license": "CC BY 3.0",
+   "author": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.youtube.com/channel/UClODDXeUIz1-FaKyN8dsNrA\">POPtravel</a>"
+  },
+  "dubai_rigga": {
+   "url": "https://upload.wikimedia.org/wikipedia/commons/0/00/Dubai_4K_Al_Rigga_Streets_Walking_Tour_2026_-_Deira_Dubai_Daytime_Walk.webm?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+   "page": "https://commons.wikimedia.org/wiki/File:Dubai_4K_Al_Rigga_Streets_Walking_Tour_2026_-_Deira_Dubai_Daytime_Walk.webm",
+   "seconds": 1610.008,
+   "license": "CC BY 4.0",
+   "author": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.youtube.com/@TravelExplorer98\">Travel Explorer</a>"
+  },
+  "dubai_naif": {
+   "url": "https://upload.wikimedia.org/wikipedia/commons/8/85/Dubai_4K_Naif_Deira_%26_Gold_Souk_Day_Walking_Tour_2026_Old_Dubai.webm?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+   "page": "https://commons.wikimedia.org/wiki/File:Dubai_4K_Naif_Deira_%26_Gold_Souk_Day_Walking_Tour_2026_Old_Dubai.webm",
+   "seconds": 2249.768,
+   "license": "CC BY 4.0",
+   "author": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.youtube.com/@TravelExplorer98\">Travel Explorer</a>"
+  },
+  "kassel": {
+   "url": "https://upload.wikimedia.org/wikipedia/commons/0/0e/Walking_in_KASSEL%2C_Germany_%F0%9F%87%A9%F0%9F%87%AA_-_4K-00.22.00.000-00.44.00.000.webm?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+   "page": "https://commons.wikimedia.org/wiki/File:Walking_in_KASSEL,_Germany_%F0%9F%87%A9%F0%9F%87%AA_-_4K-00.22.00.000-00.44.00.000.webm",
+   "seconds": 1321.357,
+   "license": "CC BY 3.0",
+   "author": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.youtube.com/@poptravelorg\">POPtravel</a>"
+  },
+  "eskisehir": {
+   "url": "https://upload.wikimedia.org/wikipedia/commons/a/ac/Eski%C5%9Fehir_Adalar_District_-_Turkey_Walking_Tour_October_2021_-_4k_UHD_60fps.webm?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+   "page": "https://commons.wikimedia.org/wiki/File:Eski%C5%9Fehir_Adalar_District_-_Turkey_Walking_Tour_October_2021_-_4k_UHD_60fps.webm",
+   "seconds": 773.421,
+   "license": "CC BY 3.0",
+   "author": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.youtube.com/channel/UCS8DHJppvqF2lwzyCSEqlSA\">Walk or Bike in Cities</a>"
+  },
+  "shanghai": {
+   "url": "https://upload.wikimedia.org/wikipedia/commons/0/0c/Explore_Shanghai%27s_Iconic_Street-_Shanxi_South_Street_-_China_Walking_Tour_-_%E4%B8%8A%E6%B5%B7%EF%BD%9C%E9%99%95%E8%A5%BF%E5%8D%97%E8%B7%AF.webm?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+   "page": "https://commons.wikimedia.org/wiki/File:Explore_Shanghai%27s_Iconic_Street-_Shanxi_South_Street_-_China_Walking_Tour_-_%E4%B8%8A%E6%B5%B7%EF%BD%9C%E9%99%95%E8%A5%BF%E5%8D%97%E8%B7%AF.webm",
+   "seconds": 2245.702,
+   "license": "CC BY 3.0",
+   "author": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.youtube.com/@AmbienceX\">AmbienceX</a>"
+  }
+ },
+ "clips": [
+  {
+   "file": "bristol_00672.mp4",
+   "source": "bristol",
+   "start": 672.0
+  },
+  {
+   "file": "bristol_01075.mp4",
+   "source": "bristol",
+   "start": 1075.3
+  }
+ ]
+}

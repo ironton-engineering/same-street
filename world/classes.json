@@ -1,0 +1,22 @@
+{
+  "0": "sky",
+  "1": "ground_walkable",
+  "2": "road_surface",
+  "3": "water",
+  "4": "boundary_barrier",
+  "5": "wall_exterior",
+  "6": "wall_interior",
+  "7": "floor_interior",
+  "8": "ceiling_interior",
+  "9": "roof",
+  "10": "door_openable",
+  "11": "door_locked",
+  "12": "window",
+  "13": "overhead_structure",
+  "14": "furniture_proxy",
+  "15": "sign_proxy",
+  "16": "fixture_proxy",
+  "17": "light_fixture",
+  "18": "pedestrian",
+  "19": "vehicle"
+}

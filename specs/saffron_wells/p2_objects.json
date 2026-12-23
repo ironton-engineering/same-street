@@ -1,0 +1,167 @@
+{
+  "district": "saffron_wells",
+  "description": "20 fixed, visually unmistakable objects across Saffron Wells (provisional District 2 for E2).",
+  "objects": [
+    {
+      "id": "P2_01",
+      "name": "spice_shop_cedar_sign",
+      "zone": "dye_makers_walk",
+      "class": "sign_proxy",
+      "placement": "above_spice_front_door",
+      "caption": "Carved dark cedar wood fascia board inlaid with white painted Arabic-inspired Latin lettering reading 'AL-QASR SPICES & CLAY'."
+    },
+    {
+      "id": "P2_02",
+      "name": "street_clay_amphora_cluster",
+      "zone": "dye_makers_walk",
+      "class": "fixture_proxy",
+      "placement": "sidewalk_west_of_spice_shop",
+      "caption": "Cluster of three tall ribbed terracotta water amphorae painted with indigo geometric bands resting against ochre plaster."
+    },
+    {
+      "id": "P2_03",
+      "name": "bazaar_well_fountain",
+      "zone": "dye_makers_walk",
+      "class": "fixture_proxy",
+      "placement": "south_side_dye_makers_walk",
+      "caption": "Octagonal carved sandstone dry fountain basin inlaid with turquoise mosaic tiles and a weathered bronze lion-head spout."
+    },
+    {
+      "id": "P2_04",
+      "name": "dyers_woven_carpet_rack",
+      "zone": "dye_makers_walk",
+      "class": "sign_proxy",
+      "placement": "sidewalk_beside_spice_door",
+      "caption": "Sun-bleached timber display frame draped with a crimson, saffron, and indigo geometric woven wool rug."
+    },
+    {
+      "id": "P2_05",
+      "name": "wadi_corner_stone_lantern",
+      "zone": "dye_makers_walk",
+      "class": "fixture_proxy",
+      "placement": "corner_dye_walk_wadi_lane",
+      "caption": "Tall wrought-iron and pierced-brass street lantern post mounted on a carved sandstone plinth at the alley corner."
+    },
+    {
+      "id": "P2_06",
+      "name": "spice_pyramid_table",
+      "zone": "spice_shop",
+      "class": "furniture_proxy",
+      "placement": "interior_west_side",
+      "caption": "Low timber bazaar table displaying six woven baskets heaped with conical pyramids of crimson paprika, golden saffron, and turmeric."
+    },
+    {
+      "id": "P2_07",
+      "name": "glazed_pottery_shelving",
+      "zone": "spice_shop",
+      "class": "furniture_proxy",
+      "placement": "interior_east_wall",
+      "caption": "Arched plastered wall niches packed with hand-painted cobalt blue, ochre, and emerald glazed ceramic bowls and pitchers."
+    },
+    {
+      "id": "P2_08",
+      "name": "brass_balance_scale_counter",
+      "zone": "spice_shop",
+      "class": "fixture_proxy",
+      "placement": "interior_north_wall",
+      "caption": "Cedarwood merchant counter holding a hanging twin-pan brass balance scale and stacked glass jars of dried hibiscus."
+    },
+    {
+      "id": "P2_09",
+      "name": "woven_burlap_sack_row",
+      "zone": "spice_shop",
+      "class": "furniture_proxy",
+      "placement": "interior_center_rear",
+      "caption": "Three plump rolled-down burlap grain sacks brimming with green cardamom pods, dried lemons, and cinnamon quills."
+    },
+    {
+      "id": "P2_10",
+      "name": "washroom_tile_plaque",
+      "zone": "spice_shop",
+      "class": "sign_proxy",
+      "placement": "beside_washroom_door",
+      "caption": "Hand-painted cobalt-and-white glazed ceramic door plaque reading 'WASHROOM' framed by a geometric star border."
+    },
+    {
+      "id": "P2_11",
+      "name": "washroom_copper_basin",
+      "zone": "washroom",
+      "class": "fixture_proxy",
+      "placement": "washroom_west_wall",
+      "caption": "Hammered copper washbasin recessed into a carved pale limestone ledge with an arched brass spout."
+    },
+    {
+      "id": "P2_12",
+      "name": "washroom_brass_mirror",
+      "zone": "washroom",
+      "class": "fixture_proxy",
+      "placement": "washroom_above_basin",
+      "tags": ["mirror"],
+      "caption": "Pointed-arch tarnished brass-framed frosted mirror mounted against turquoise zellige tiles above the copper basin."
+    },
+    {
+      "id": "P2_13",
+      "name": "washroom_ceramic_closet",
+      "zone": "washroom",
+      "class": "fixture_proxy",
+      "placement": "washroom_north_wall",
+      "caption": "Ivory ceramic washroom fixture with a brass wall valve set beneath a small arched tiled niche."
+    },
+    {
+      "id": "P2_14",
+      "name": "canyon_sandstone_sundial",
+      "zone": "canyon_terrace",
+      "class": "fixture_proxy",
+      "placement": "canyon_parapet_edge",
+      "caption": "Carved red-sandstone pillar sundial with a verdigris bronze gnomon standing on the canyon parapet ledge."
+    },
+    {
+      "id": "P2_15",
+      "name": "teahouse_tile_sign",
+      "zone": "canyon_terrace",
+      "class": "sign_proxy",
+      "placement": "above_teahouse_front_door",
+      "caption": "Hand-painted cobalt blue ceramic tile sign above the arch reading 'BLUE LANTERN TEA ROOM' beside a hanging blue glass lamp."
+    },
+    {
+      "id": "P2_16",
+      "name": "teahouse_samovar_counter",
+      "zone": "tea_house",
+      "class": "furniture_proxy",
+      "placement": "teahouse_rear_counter",
+      "caption": "Tiled serving counter topped with a tall ornate silver tea samovar, brass mint-tea pots, and coloured glass tumblers."
+    },
+    {
+      "id": "P2_17",
+      "name": "coppersmith_metal_sign",
+      "zone": "cistern_steps",
+      "class": "sign_proxy",
+      "placement": "above_coppersmith_front_door",
+      "caption": "Embossed hammered copper plaque suspended on iron chains reading 'HADDAD BRASSWORK'."
+    },
+    {
+      "id": "P2_18",
+      "name": "coppersmith_anvil_bench",
+      "zone": "coppersmith",
+      "class": "furniture_proxy",
+      "placement": "coppersmith_side_wall",
+      "caption": "Heavy scarred timber workbench bearing a forged iron anvil, wooden mallets, and stacked embossed copper platters."
+    },
+    {
+      "id": "P2_19",
+      "name": "wadi_water_gauge_tablet",
+      "zone": "wadi_wall_lane",
+      "class": "sign_proxy",
+      "placement": "wadi_retaining_wall",
+      "caption": "Carved limestone seasonal flood-level marker tablet chiselled with horizontal depth notches set into the stone wadi wall."
+    },
+    {
+      "id": "P2_20",
+      "name": "medina_painted_sun_arch_emblem",
+      "zone": "wadi_wall_lane",
+      "class": "sign_proxy",
+      "placement": "medina_outer_plaster_wall",
+      "caption": "Faded indigo-and-ochre painted sun-wheel guild emblem weathered into the rough mudbrick plaster wall."
+    }
+  ]
+}

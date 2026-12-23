@@ -1,0 +1,13 @@
+# models, environments and other people's code (re-downloadable)
+.venv/
+weights/
+neural/third_party/
+live/vendor/
+# generated output: videos, saved streets, logs
+out/
+eval/reference/*.mp4
+# local
+__pycache__/
+*.pyc
+.gpu.lock
+.env*

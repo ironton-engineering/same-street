@@ -1,0 +1,5567 @@
+{
+  "agents": [
+    {
+      "agent_id": 1,
+      "caption": "Pedestrian in a dark wool raincoat walking steadily along the damp stone pavement.",
+      "closed_loop": false,
+      "height": 1.72,
+      "instance_id": 19,
+      "kind": "pedestrian",
+      "length": 0.6,
+      "phase": 4.0,
+      "radius": 0.3,
+      "speed": 1.35,
+      "waypoints": [
+        [
+          -14.0,
+          -6.2,
+          0.02
+        ],
+        [
+          14.0,
+          -6.2,
+          0.02
+        ]
+      ],
+      "width": 0.5
+    }
+  ],
+  "buildings": [
+    {
+      "base_z": 0.0,
+      "building_id": 1,
+      "caption": "Three-storey dark red brick Victorian shopfront with timber fascia and slate roof.",
+      "enterable": true,
+      "footprint_2d": [
+        [
+          -5.0,
+          8.0
+        ],
+        [
+          5.0,
+          8.0
+        ],
+        [
+          5.0,
+          16.0
+        ],
+        [
+          -5.0,
+          16.0
+        ]
+      ],
+      "height": 8.5,
+      "interior_zone_ids": [
+        2
+      ],
+      "name": "bldg_hardware_shop"
+    },
+    {
+      "base_z": 0.0,
+      "building_id": 2,
+      "caption": "Weathered Victorian brick textile mill with tall arched factory windows and iron drainpipes.",
+      "enterable": false,
+      "footprint_2d": [
+        [
+          -14.0,
+          -16.0
+        ],
+        [
+          14.0,
+          -16.0
+        ],
+        [
+          14.0,
+          -8.0
+        ],
+        [
+          -14.0,
+          -8.0
+        ]
+      ],
+      "height": 11.0,
+      "interior_zone_ids": [],
+      "name": "bldg_opposite_mill"
+    },
+    {
+      "base_z": 0.0,
+      "building_id": 3,
+      "caption": "Terraced soot-darkened red brick rowhouse with shuttered ground-floor windows.",
+      "enterable": false,
+      "footprint_2d": [
+        [
+          -18.0,
+          8.0
+        ],
+        [
+          -5.0,
+          8.0
+        ],
+        [
+          -5.0,
+          16.0
+        ],
+        [
+          -18.0,
+          16.0
+        ]
+      ],
+      "height": 8.0,
+      "interior_zone_ids": [],
+      "name": "bldg_west_row"
+    },
+    {
+      "base_z": 0.0,
+      "building_id": 4,
+      "caption": "Corner stone-trimmed brick tenement with iron railings and weathered shop blinds.",
+      "enterable": false,
+      "footprint_2d": [
+        [
+          5.0,
+          8.0
+        ],
+        [
+          18.0,
+          8.0
+        ],
+        [
+          18.0,
+          16.0
+        ],
+        [
+          5.0,
+          16.0
+        ]
+      ],
+      "height": 9.0,
+      "interior_zone_ids": [],
+      "name": "bldg_east_row"
+    }
+  ],
+  "doors": [
+    {
+      "caption": "Weathered dark green painted timber shop door with brass handle and frosted upper glass panel.",
+      "closed_yaw": 0.0,
+      "door_id": 1,
+      "height": 2.22,
+      "hinge_pos": [
+        -0.79,
+        8.15,
+        0.02
+      ],
+      "instance_id": 8,
+      "locked": false,
+      "max_open_angle": 1.65,
+      "name": "hardware_front_door",
+      "open_angle": 0.0,
+      "open_sign": 1.0,
+      "target_angle": 0.0,
+      "thickness": 0.06,
+      "width": 1.18,
+      "zone_a": 1,
+      "zone_b": 2
+    }
+  ],
+  "instances": [
+    {
+      "aabb_local": [
+        [
+          -20.0,
+          -4.5,
+          0.0
+        ],
+        [
+          20.0,
+          4.5,
+          0.0
+        ]
+      ],
+      "caption": "Damp dark grey asphalt street with shallow rain sheen and inset steel tram rails.",
+      "class_id": 2,
+      "instance_id": 1,
+      "is_dynamic": false,
+      "name": "street_roadway",
+      "p2_object_id": null,
+      "solid": false,
+      "tags": [],
+      "transform": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "tri_count": 2,
+      "tri_start": 0,
+      "zone_id": 1
+    },
+    {
+      "aabb_local": [
+        [
+          -20.0,
+          4.5,
+          0.019999999552965164
+        ],
+        [
+          20.0,
+          8.0,
+          0.019999999552965164
+        ]
+      ],
+      "caption": "Rain-slicked yorkstone flagstone pavement with granite kerb outside the hardware shop.",
+      "class_id": 1,
+      "instance_id": 2,
+      "is_dynamic": false,
+      "name": "north_sidewalk",
+      "p2_object_id": null,
+      "solid": false,
+      "tags": [],
+      "transform": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "tri_count": 2,
+      "tri_start": 2,
+      "zone_id": 1
+    },
+    {
+      "aabb_local": [
+        [
+          -20.0,
+          -8.0,
+          0.019999999552965164
+        ],
+        [
+          20.0,
+          -4.5,
+          0.019999999552965164
+        ]
+      ],
+      "caption": "Weathered stone flagstone pavement along the brick mill wall.",
+      "class_id": 1,
+      "instance_id": 3,
+      "is_dynamic": false,
+      "name": "south_sidewalk",
+      "p2_object_id": null,
+      "solid": false,
+      "tags": [],
+      "transform": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "tri_count": 2,
+      "tri_start": 4,
+      "zone_id": 1
+    },
+    {
+      "aabb_local": [
+        [
+          -5.0,
+          8.0,
+          0.0
+        ],
+        [
+          5.0,
+          16.0,
+          8.5
+        ]
+      ],
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "instance_id": 4,
+      "is_dynamic": false,
+      "name": "hardware_shop_walls",
+      "p2_object_id": null,
+      "solid": true,
+      "tags": [],
+      "transform": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "tri_count": 120,
+      "tri_start": 6,
+      "zone_id": 2
+    },
+    {
+      "aabb_local": [
+        [
+          -4.800000190734863,
+          8.199999809265137,
+          0.009999999776482582
+        ],
+        [
+          4.800000190734863,
+          15.800000190734863,
+          0.009999999776482582
+        ]
+      ],
+      "caption": "Scuffed oiled pine floorboards dusted with sawdust inside the hardware shop.",
+      "class_id": 7,
+      "instance_id": 5,
+      "is_dynamic": false,
+      "name": "hardware_shop_floor",
+      "p2_object_id": null,
+      "solid": false,
+      "tags": [],
+      "transform": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "tri_count": 2,
+      "tri_start": 126,
+      "zone_id": 2
+    },
+    {
+      "aabb_local": [
+        [
+          -4.800000190734863,
+          8.199999809265137,
+          3.380000114440918
+        ],
+        [
+          4.800000190734863,
+          15.800000190734863,
+          3.380000114440918
+        ]
+      ],
+      "caption": "Aged off-white plaster ceiling with dark timber beams and pendant lamp cords.",
+      "class_id": 8,
+      "instance_id": 6,
+      "is_dynamic": false,
+      "name": "hardware_shop_ceiling",
+      "p2_object_id": null,
+      "solid": false,
+      "tags": [],
+      "transform": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "tri_count": 2,
+      "tri_start": 128,
+      "zone_id": 2
+    },
+    {
+      "aabb_local": [
+        [
+          1.2000000476837158,
+          8.119999885559082,
+          0.8999999761581421
+        ],
+        [
+          4.0,
+          8.180000305175781,
+          2.549999952316284
+        ]
+      ],
+      "caption": "Timber-framed shop display window showing brass fittings and hand tools behind rain-speckled glass.",
+      "class_id": 12,
+      "instance_id": 7,
+      "is_dynamic": false,
+      "name": "hardware_shop_window",
+      "p2_object_id": null,
+      "solid": true,
+      "tags": [],
+      "transform": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "tri_count": 12,
+      "tri_start": 130,
+      "zone_id": 1
+    },
+    {
+      "aabb_local": [
+        [
+          0.0,
+          -0.029999999329447746,
+          0.0
+        ],
+        [
+          1.1799999475479126,
+          0.029999999329447746,
+          2.2200000286102295
+        ]
+      ],
+      "caption": "Weathered dark green painted timber shop door with brass handle and frosted upper glass panel.",
+      "class_id": 10,
+      "instance_id": 8,
+      "is_dynamic": true,
+      "name": "door_hardware_front",
+      "p2_object_id": null,
+      "solid": true,
+      "tags": [],
+      "transform": [
+        [
+          1.0,
+          -0.0,
+          0.0,
+          -0.7900000214576721
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          8.149999618530273
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.019999999552965164
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "tri_count": 12,
+      "tri_start": 0,
+      "zone_id": 1
+    },
+    {
+      "aabb_local": [
+        [
+          -4.199999809265137,
+          7.820000171661377,
+          2.75
+        ],
+        [
+          4.199999809265137,
+          7.980000019073486,
+          3.319999933242798
+        ]
+      ],
+      "caption": "Hand-painted dark green enamel fascia sign reading 'KESTREL & SONS IRONMONGERS' in faded gold serif lettering.",
+      "class_id": 15,
+      "instance_id": 9,
+      "is_dynamic": false,
+      "name": "sign_hardware_fascia",
+      "p2_object_id": "P2_01",
+      "solid": false,
+      "tags": [],
+      "transform": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "tri_count": 12,
+      "tri_start": 142,
+      "zone_id": 1
+    },
+    {
+      "aabb_local": [
+        [
+          -3.799999952316284,
+          13.0,
+          0.009999999776482582
+        ],
+        [
+          0.800000011920929,
+          13.850000381469727,
+          0.9800000190734863
+        ]
+      ],
+      "caption": "Long worn oak shop counter with brass vintage cash till, brown twine spool, and brass scale.",
+      "class_id": 14,
+      "instance_id": 10,
+      "is_dynamic": false,
+      "name": "hardware_service_counter",
+      "p2_object_id": "P2_02",
+      "solid": true,
+      "tags": [],
+      "transform": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "tri_count": 12,
+      "tri_start": 154,
+      "zone_id": 2
+    },
+    {
+      "aabb_local": [
+        [
+          3.950000047683716,
+          9.600000381469727,
+          0.009999999776482582
+        ],
+        [
+          4.650000095367432,
+          14.800000190734863,
+          2.450000047683716
+        ]
+      ],
+      "caption": "Floor-to-ceiling wooden shelving unit packed with colourful tins of gloss paint, brushes, and boxes of brass screws.",
+      "class_id": 14,
+      "instance_id": 11,
+      "is_dynamic": false,
+      "name": "hardware_paint_shelf",
+      "p2_object_id": "P2_03",
+      "solid": true,
+      "tags": [],
+      "transform": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "tri_count": 12,
+      "tri_start": 166,
+      "zone_id": 2
+    },
+    {
+      "aabb_local": [
+        [
+          -14.0,
+          -16.0,
+          0.0
+        ],
+        [
+          14.0,
+          -8.0,
+          11.0
+        ]
+      ],
+      "caption": "Weathered Victorian brick textile mill with tall arched factory windows and iron drainpipes.",
+      "class_id": 5,
+      "instance_id": 12,
+      "is_dynamic": false,
+      "name": "bldg_opposite_mill",
+      "p2_object_id": null,
+      "solid": true,
+      "tags": [],
+      "transform": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "tri_count": 12,
+      "tri_start": 178,
+      "zone_id": 1
+    },
+    {
+      "aabb_local": [
+        [
+          -18.0,
+          8.0,
+          0.0
+        ],
+        [
+          -5.0,
+          16.0,
+          8.0
+        ]
+      ],
+      "caption": "Terraced soot-darkened red brick rowhouse with shuttered ground-floor windows.",
+      "class_id": 5,
+      "instance_id": 13,
+      "is_dynamic": false,
+      "name": "bldg_west_row",
+      "p2_object_id": null,
+      "solid": true,
+      "tags": [],
+      "transform": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "tri_count": 12,
+      "tri_start": 190,
+      "zone_id": 1
+    },
+    {
+      "aabb_local": [
+        [
+          5.0,
+          8.0,
+          0.0
+        ],
+        [
+          18.0,
+          16.0,
+          9.0
+        ]
+      ],
+      "caption": "Corner stone-trimmed brick tenement with iron railings and weathered shop blinds.",
+      "class_id": 5,
+      "instance_id": 14,
+      "is_dynamic": false,
+      "name": "bldg_east_row",
+      "p2_object_id": null,
+      "solid": true,
+      "tags": [],
+      "transform": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "tri_count": 12,
+      "tri_start": 202,
+      "zone_id": 1
+    },
+    {
+      "aabb_local": [
+        [
+          -20.5,
+          -8.0,
+          0.0
+        ],
+        [
+          -19.799999237060547,
+          8.0,
+          1.2999999523162842
+        ]
+      ],
+      "caption": "Low stone parapet wall overlooking the misty river embankment.",
+      "class_id": 4,
+      "instance_id": 15,
+      "is_dynamic": false,
+      "name": "stub_west_barrier",
+      "p2_object_id": null,
+      "solid": true,
+      "tags": [],
+      "transform": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "tri_count": 12,
+      "tri_start": 214,
+      "zone_id": 1
+    },
+    {
+      "aabb_local": [
+        [
+          19.799999237060547,
+          -8.0,
+          0.0
+        ],
+        [
+          20.799999237060547,
+          8.0,
+          7.5
+        ]
+      ],
+      "caption": "Brick railway viaduct arch crossing the end of the street.",
+      "class_id": 4,
+      "instance_id": 16,
+      "is_dynamic": false,
+      "name": "stub_east_barrier",
+      "p2_object_id": null,
+      "solid": true,
+      "tags": [],
+      "transform": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "tri_count": 12,
+      "tri_start": 226,
+      "zone_id": 1
+    },
+    {
+      "aabb_local": [
+        [
+          -20.0,
+          -0.03999999910593033,
+          5.800000190734863
+        ],
+        [
+          20.0,
+          0.03999999910593033,
+          5.880000114440918
+        ]
+      ],
+      "caption": "Dark steel overhead tram catenary wire spanning the length of Tram Street.",
+      "class_id": 13,
+      "instance_id": 17,
+      "is_dynamic": false,
+      "name": "stub_tram_wire",
+      "p2_object_id": null,
+      "solid": false,
+      "tags": [],
+      "transform": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "tri_count": 12,
+      "tri_start": 238,
+      "zone_id": 1
+    },
+    {
+      "aabb_local": [
+        [
+          -0.30000001192092896,
+          11.699999809265137,
+          2.8499999046325684
+        ],
+        [
+          0.30000001192092896,
+          12.300000190734863,
+          3.049999952316284
+        ]
+      ],
+      "caption": "Enamel industrial pendant lamp glowing with warm tungsten light above the hardware counter.",
+      "class_id": 17,
+      "instance_id": 18,
+      "is_dynamic": false,
+      "name": "shop_pendant_lamp",
+      "p2_object_id": null,
+      "solid": false,
+      "tags": [],
+      "transform": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "tri_count": 12,
+      "tri_start": 250,
+      "zone_id": 2
+    },
+    {
+      "aabb_local": [
+        [
+          -0.2199999988079071,
+          -0.2199999988079071,
+          0.0
+        ],
+        [
+          0.2199999988079071,
+          0.2199999988079071,
+          1.7200000286102295
+        ]
+      ],
+      "caption": "Pedestrian in a dark wool raincoat walking steadily along the damp stone pavement.",
+      "class_id": 18,
+      "instance_id": 19,
+      "is_dynamic": true,
+      "name": "pedestrian_stub_1",
+      "p2_object_id": null,
+      "solid": false,
+      "tags": [],
+      "transform": [
+        [
+          1.0,
+          -0.0,
+          0.0,
+          -10.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          -6.199999809265137
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.019999999552965164
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "tri_count": 12,
+      "tri_start": 12,
+      "zone_id": 1
+    }
+  ],
+  "lights": [
+    {
+      "color_rgb": [
+        0.88,
+        0.91,
+        0.96
+      ],
+      "intensity": 0.68,
+      "kind": "directional",
+      "light_id": 1,
+      "pos_or_dir": [
+        0.35,
+        -0.45,
+        0.82
+      ],
+      "radius": 1000.0,
+      "zone_id": 1
+    },
+    {
+      "color_rgb": [
+        1.0,
+        0.84,
+        0.62
+      ],
+      "intensity": 2.4,
+      "kind": "point",
+      "light_id": 2,
+      "pos_or_dir": [
+        0.0,
+        12.0,
+        2.75
+      ],
+      "radius": 9.5,
+      "zone_id": 2
+    },
+    {
+      "color_rgb": [
+        1.0,
+        0.82,
+        0.58
+      ],
+      "intensity": 1.6,
+      "kind": "point",
+      "light_id": 3,
+      "pos_or_dir": [
+        -2.5,
+        10.5,
+        2.75
+      ],
+      "radius": 7.5,
+      "zone_id": 2
+    }
+  ],
+  "meta": {
+    "ambient_sky_rgb": [
+      0.56,
+      0.6,
+      0.65
+    ],
+    "bounds_xy": [
+      -20.0,
+      -16.0,
+      20.0,
+      16.0
+    ],
+    "name": "calder_bend_stub",
+    "reference_images": [],
+    "source_spec": "",
+    "style_prompt": "Wet overcast northern industrial river city, red brick Victorian shops, granite kerbs, moody natural daylight.",
+    "sun_direction": [
+      0.35,
+      -0.45,
+      0.82
+    ],
+    "sun_intensity": 0.68,
+    "sun_rgb": [
+      0.88,
+      0.91,
+      0.96
+    ],
+    "time_of_day": "late_morning_overcast",
+    "weather": "light_drizzle_overcast"
+  },
+  "neural_voxels_meta": [],
+  "player": {
+    "eye_height": 1.65,
+    "height": 1.78,
+    "pitch": 0.0,
+    "pos": [
+      0.0,
+      2.0,
+      0.0
+    ],
+    "radius": 0.3,
+    "sim_time": 0.0,
+    "vel": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "yaw": 1.5707963267948966
+  },
+  "schema_version": "0.1",
+  "static_colliders": [
+    {
+      "center": [
+        -2.9000000953674316,
+        8.149999618530273,
+        1.7000000476837158
+      ],
+      "half_extents": [
+        2.0999999046325684,
+        0.15000000596046448,
+        1.7000000476837158
+      ],
+      "instance_id": 4,
+      "yaw": 0.0
+    },
+    {
+      "center": [
+        -0.20000000298023224,
+        8.149999618530273,
+        2.825000047683716
+      ],
+      "half_extents": [
+        0.6000000238418579,
+        0.15000000596046448,
+        0.574999988079071
+      ],
+      "instance_id": 4,
+      "yaw": 0.0
+    },
+    {
+      "center": [
+        0.800000011920929,
+        8.149999618530273,
+        1.7000000476837158
+      ],
+      "half_extents": [
+        0.4000000059604645,
+        0.15000000596046448,
+        1.7000000476837158
+      ],
+      "instance_id": 4,
+      "yaw": 0.0
+    },
+    {
+      "center": [
+        2.5999999046325684,
+        8.149999618530273,
+        0.44999998807907104
+      ],
+      "half_extents": [
+        1.399999976158142,
+        0.15000000596046448,
+        0.44999998807907104
+      ],
+      "instance_id": 4,
+      "yaw": 0.0
+    },
+    {
+      "center": [
+        2.5999999046325684,
+        8.149999618530273,
+        2.9749999046325684
+      ],
+      "half_extents": [
+        1.399999976158142,
+        0.15000000596046448,
+        0.42500001192092896
+      ],
+      "instance_id": 4,
+      "yaw": 0.0
+    },
+    {
+      "center": [
+        4.5,
+        8.149999618530273,
+        1.7000000476837158
+      ],
+      "half_extents": [
+        0.5,
+        0.15000000596046448,
+        1.7000000476837158
+      ],
+      "instance_id": 4,
+      "yaw": 0.0
+    },
+    {
+      "center": [
+        -4.849999904632568,
+        12.0,
+        1.7000000476837158
+      ],
+      "half_extents": [
+        4.0,
+        0.15000000596046448,
+        1.7000000476837158
+      ],
+      "instance_id": 4,
+      "yaw": -1.5707963267948966
+    },
+    {
+      "center": [
+        0.0,
+        15.850000381469727,
+        1.7000000476837158
+      ],
+      "half_extents": [
+        5.0,
+        0.15000000596046448,
+        1.7000000476837158
+      ],
+      "instance_id": 4,
+      "yaw": 3.141592653589793
+    },
+    {
+      "center": [
+        4.849999904632568,
+        12.0,
+        1.7000000476837158
+      ],
+      "half_extents": [
+        4.0,
+        0.15000000596046448,
+        1.7000000476837158
+      ],
+      "instance_id": 4,
+      "yaw": 1.5707963267948966
+    },
+    {
+      "center": [
+        2.5999999046325684,
+        8.149999618530273,
+        1.725000023841858
+      ],
+      "half_extents": [
+        1.399999976158142,
+        0.029999999329447746,
+        0.824999988079071
+      ],
+      "instance_id": 7,
+      "yaw": 0.0
+    },
+    {
+      "center": [
+        -1.5,
+        13.425000190734863,
+        0.4950000047683716
+      ],
+      "half_extents": [
+        2.299999952316284,
+        0.42500001192092896,
+        0.48500001430511475
+      ],
+      "instance_id": 10,
+      "yaw": 0.0
+    },
+    {
+      "center": [
+        4.300000190734863,
+        12.199999809265137,
+        1.2300000190734863
+      ],
+      "half_extents": [
+        0.3499999940395355,
+        2.5999999046325684,
+        1.2200000286102295
+      ],
+      "instance_id": 11,
+      "yaw": 0.0
+    },
+    {
+      "center": [
+        0.0,
+        -12.0,
+        5.5
+      ],
+      "half_extents": [
+        14.0,
+        4.0,
+        5.5
+      ],
+      "instance_id": 12,
+      "yaw": 0.0
+    },
+    {
+      "center": [
+        -11.5,
+        12.0,
+        4.0
+      ],
+      "half_extents": [
+        6.5,
+        4.0,
+        4.0
+      ],
+      "instance_id": 13,
+      "yaw": 0.0
+    },
+    {
+      "center": [
+        11.5,
+        12.0,
+        4.5
+      ],
+      "half_extents": [
+        6.5,
+        4.0,
+        4.5
+      ],
+      "instance_id": 14,
+      "yaw": 0.0
+    },
+    {
+      "center": [
+        -20.149999618530273,
+        0.0,
+        0.6499999761581421
+      ],
+      "half_extents": [
+        0.3499999940395355,
+        8.0,
+        0.6499999761581421
+      ],
+      "instance_id": 15,
+      "yaw": 0.0
+    },
+    {
+      "center": [
+        20.299999237060547,
+        0.0,
+        3.75
+      ],
+      "half_extents": [
+        0.5,
+        8.0,
+        3.75
+      ],
+      "instance_id": 16,
+      "yaw": 0.0
+    }
+  ],
+  "surfaces": [
+    {
+      "caption": "Damp dark grey asphalt street with shallow rain sheen and inset steel tram rails.",
+      "class_id": 2,
+      "height_m": 9.0,
+      "instance_id": 1,
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "origin": [
+        -20.0,
+        -4.5,
+        0.0
+      ],
+      "surface_id": 1,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "width_m": 40.0
+    },
+    {
+      "caption": "Rain-slicked yorkstone flagstone pavement with granite kerb outside the hardware shop.",
+      "class_id": 1,
+      "height_m": 3.5,
+      "instance_id": 2,
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "origin": [
+        -20.0,
+        4.5,
+        0.019999999552965164
+      ],
+      "surface_id": 2,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "width_m": 40.0
+    },
+    {
+      "caption": "Weathered stone flagstone pavement along the brick mill wall.",
+      "class_id": 1,
+      "height_m": 3.5,
+      "instance_id": 3,
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "origin": [
+        -20.0,
+        -8.0,
+        0.019999999552965164
+      ],
+      "surface_id": 3,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "width_m": 40.0
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 3.4000000953674316,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "origin": [
+        -5.0,
+        8.0,
+        0.0
+      ],
+      "surface_id": 4,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        -0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 4.199999809265137
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 6,
+      "height_m": 3.4000000953674316,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "origin": [
+        -0.800000011920929,
+        8.300000190734863,
+        0.0
+      ],
+      "surface_id": 5,
+      "u_axis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 4.199999809265137
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 3.4000000953674316,
+      "instance_id": 4,
+      "normal": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        -5.0,
+        8.300000190734863,
+        0.0
+      ],
+      "surface_id": 6,
+      "u_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.30000001192092896
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 3.4000000953674316,
+      "instance_id": 4,
+      "normal": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        -0.800000011920929,
+        8.0,
+        0.0
+      ],
+      "surface_id": 7,
+      "u_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.30000001192092896
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 0.30000001192092896,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "origin": [
+        -5.0,
+        8.0,
+        3.4000000953674316
+      ],
+      "surface_id": 8,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "width_m": 4.199999809265137
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 0.30000001192092896,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "origin": [
+        -5.0,
+        8.300000190734863,
+        0.0
+      ],
+      "surface_id": 9,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "width_m": 4.199999809265137
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 1.149999976158142,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "origin": [
+        -0.800000011920929,
+        8.0,
+        2.25
+      ],
+      "surface_id": 10,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        -0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 1.2000000476837158
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 6,
+      "height_m": 1.149999976158142,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "origin": [
+        0.4000000059604645,
+        8.300000190734863,
+        2.25
+      ],
+      "surface_id": 11,
+      "u_axis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 1.2000000476837158
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 1.149999976158142,
+      "instance_id": 4,
+      "normal": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        -0.800000011920929,
+        8.300000190734863,
+        2.25
+      ],
+      "surface_id": 12,
+      "u_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.30000001192092896
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 1.149999976158142,
+      "instance_id": 4,
+      "normal": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        0.4000000059604645,
+        8.0,
+        2.25
+      ],
+      "surface_id": 13,
+      "u_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.30000001192092896
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 0.30000001192092896,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "origin": [
+        -0.800000011920929,
+        8.0,
+        3.4000000953674316
+      ],
+      "surface_id": 14,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "width_m": 1.2000000476837158
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 0.30000001192092896,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "origin": [
+        -0.800000011920929,
+        8.300000190734863,
+        2.25
+      ],
+      "surface_id": 15,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "width_m": 1.2000000476837158
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 3.4000000953674316,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "origin": [
+        0.4000000059604645,
+        8.0,
+        0.0
+      ],
+      "surface_id": 16,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        -0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.800000011920929
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 6,
+      "height_m": 3.4000000953674316,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "origin": [
+        1.2000000476837158,
+        8.300000190734863,
+        0.0
+      ],
+      "surface_id": 17,
+      "u_axis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.800000011920929
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 3.4000000953674316,
+      "instance_id": 4,
+      "normal": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        0.4000000059604645,
+        8.300000190734863,
+        0.0
+      ],
+      "surface_id": 18,
+      "u_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.30000001192092896
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 3.4000000953674316,
+      "instance_id": 4,
+      "normal": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        1.2000000476837158,
+        8.0,
+        0.0
+      ],
+      "surface_id": 19,
+      "u_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.30000001192092896
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 0.30000001192092896,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "origin": [
+        0.4000000059604645,
+        8.0,
+        3.4000000953674316
+      ],
+      "surface_id": 20,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "width_m": 0.800000011920929
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 0.30000001192092896,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "origin": [
+        0.4000000059604645,
+        8.300000190734863,
+        0.0
+      ],
+      "surface_id": 21,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "width_m": 0.800000011920929
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 0.8999999761581421,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "origin": [
+        1.2000000476837158,
+        8.0,
+        0.0
+      ],
+      "surface_id": 22,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        -0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 2.799999952316284
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 6,
+      "height_m": 0.8999999761581421,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "origin": [
+        4.0,
+        8.300000190734863,
+        0.0
+      ],
+      "surface_id": 23,
+      "u_axis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 2.799999952316284
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 0.8999999761581421,
+      "instance_id": 4,
+      "normal": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        1.2000000476837158,
+        8.300000190734863,
+        0.0
+      ],
+      "surface_id": 24,
+      "u_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.30000001192092896
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 0.8999999761581421,
+      "instance_id": 4,
+      "normal": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        4.0,
+        8.0,
+        0.0
+      ],
+      "surface_id": 25,
+      "u_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.30000001192092896
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 0.30000001192092896,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "origin": [
+        1.2000000476837158,
+        8.0,
+        0.8999999761581421
+      ],
+      "surface_id": 26,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "width_m": 2.799999952316284
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 0.30000001192092896,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "origin": [
+        1.2000000476837158,
+        8.300000190734863,
+        0.0
+      ],
+      "surface_id": 27,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "width_m": 2.799999952316284
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 0.8500000238418579,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "origin": [
+        1.2000000476837158,
+        8.0,
+        2.549999952316284
+      ],
+      "surface_id": 28,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        -0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 2.799999952316284
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 6,
+      "height_m": 0.8500000238418579,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "origin": [
+        4.0,
+        8.300000190734863,
+        2.549999952316284
+      ],
+      "surface_id": 29,
+      "u_axis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 2.799999952316284
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 0.8500000238418579,
+      "instance_id": 4,
+      "normal": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        1.2000000476837158,
+        8.300000190734863,
+        2.549999952316284
+      ],
+      "surface_id": 30,
+      "u_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.30000001192092896
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 0.8500000238418579,
+      "instance_id": 4,
+      "normal": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        4.0,
+        8.0,
+        2.549999952316284
+      ],
+      "surface_id": 31,
+      "u_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.30000001192092896
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 0.30000001192092896,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "origin": [
+        1.2000000476837158,
+        8.0,
+        3.4000000953674316
+      ],
+      "surface_id": 32,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "width_m": 2.799999952316284
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 0.30000001192092896,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "origin": [
+        1.2000000476837158,
+        8.300000190734863,
+        2.549999952316284
+      ],
+      "surface_id": 33,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "width_m": 2.799999952316284
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 3.4000000953674316,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "origin": [
+        4.0,
+        8.0,
+        0.0
+      ],
+      "surface_id": 34,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        -0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 1.0
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 6,
+      "height_m": 3.4000000953674316,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "origin": [
+        5.0,
+        8.300000190734863,
+        0.0
+      ],
+      "surface_id": 35,
+      "u_axis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 1.0
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 3.4000000953674316,
+      "instance_id": 4,
+      "normal": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        4.0,
+        8.300000190734863,
+        0.0
+      ],
+      "surface_id": 36,
+      "u_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.30000001192092896
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 3.4000000953674316,
+      "instance_id": 4,
+      "normal": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        5.0,
+        8.0,
+        0.0
+      ],
+      "surface_id": 37,
+      "u_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.30000001192092896
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 0.30000001192092896,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "origin": [
+        4.0,
+        8.0,
+        3.4000000953674316
+      ],
+      "surface_id": 38,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "width_m": 1.0
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 0.30000001192092896,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "origin": [
+        4.0,
+        8.300000190734863,
+        0.0
+      ],
+      "surface_id": 39,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "width_m": 1.0
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 5.099999904632568,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "origin": [
+        -5.0,
+        8.0,
+        3.4000000953674316
+      ],
+      "surface_id": 40,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        -0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 10.0
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 5.099999904632568,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "origin": [
+        5.0,
+        16.0,
+        3.4000000953674316
+      ],
+      "surface_id": 41,
+      "u_axis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 10.0
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 5.099999904632568,
+      "instance_id": 4,
+      "normal": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        -5.0,
+        16.0,
+        3.4000000953674316
+      ],
+      "surface_id": 42,
+      "u_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 8.0
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 5.099999904632568,
+      "instance_id": 4,
+      "normal": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        5.0,
+        8.0,
+        3.4000000953674316
+      ],
+      "surface_id": 43,
+      "u_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 8.0
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 8.0,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "origin": [
+        -5.0,
+        8.0,
+        8.5
+      ],
+      "surface_id": 44,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "width_m": 10.0
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 8.0,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "origin": [
+        -5.0,
+        16.0,
+        3.4000000953674316
+      ],
+      "surface_id": 45,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "width_m": 10.0
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 3.4000000953674316,
+      "instance_id": 4,
+      "normal": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        -5.0,
+        16.0,
+        0.0
+      ],
+      "surface_id": 46,
+      "u_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 8.0
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 6,
+      "height_m": 3.4000000953674316,
+      "instance_id": 4,
+      "normal": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        -4.699999809265137,
+        8.0,
+        0.0
+      ],
+      "surface_id": 47,
+      "u_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 8.0
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 3.4000000953674316,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "origin": [
+        -4.699999809265137,
+        16.0,
+        0.0
+      ],
+      "surface_id": 48,
+      "u_axis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.30000001192092896
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 3.4000000953674316,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "origin": [
+        -5.0,
+        8.0,
+        0.0
+      ],
+      "surface_id": 49,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        -0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.30000001192092896
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 0.30000001192092896,
+      "instance_id": 4,
+      "normal": [
+        -0.0,
+        0.0,
+        1.0
+      ],
+      "origin": [
+        -5.0,
+        16.0,
+        3.4000000953674316
+      ],
+      "surface_id": 50,
+      "u_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "v_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "width_m": 8.0
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 0.30000001192092896,
+      "instance_id": 4,
+      "normal": [
+        -0.0,
+        -0.0,
+        -1.0
+      ],
+      "origin": [
+        -4.699999809265137,
+        16.0,
+        0.0
+      ],
+      "surface_id": 51,
+      "u_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "v_axis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "width_m": 8.0
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 3.4000000953674316,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "origin": [
+        5.0,
+        16.0,
+        0.0
+      ],
+      "surface_id": 52,
+      "u_axis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 10.0
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 6,
+      "height_m": 3.4000000953674316,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "origin": [
+        -5.0,
+        15.699999809265137,
+        0.0
+      ],
+      "surface_id": 53,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        -0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 10.0
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 3.4000000953674316,
+      "instance_id": 4,
+      "normal": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        5.0,
+        15.699999809265137,
+        0.0
+      ],
+      "surface_id": 54,
+      "u_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.30000001192092896
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 3.4000000953674316,
+      "instance_id": 4,
+      "normal": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        -5.0,
+        16.0,
+        0.0
+      ],
+      "surface_id": 55,
+      "u_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.30000001192092896
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 0.30000001192092896,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "origin": [
+        5.0,
+        16.0,
+        3.4000000953674316
+      ],
+      "surface_id": 56,
+      "u_axis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "width_m": 10.0
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 0.30000001192092896,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "origin": [
+        5.0,
+        15.699999809265137,
+        0.0
+      ],
+      "surface_id": 57,
+      "u_axis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "width_m": 10.0
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 3.4000000953674316,
+      "instance_id": 4,
+      "normal": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        5.0,
+        8.0,
+        0.0
+      ],
+      "surface_id": 58,
+      "u_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 8.0
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 6,
+      "height_m": 3.4000000953674316,
+      "instance_id": 4,
+      "normal": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        4.699999809265137,
+        16.0,
+        0.0
+      ],
+      "surface_id": 59,
+      "u_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 8.0
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 3.4000000953674316,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "origin": [
+        4.699999809265137,
+        8.0,
+        0.0
+      ],
+      "surface_id": 60,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        -0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.30000001192092896
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 3.4000000953674316,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "origin": [
+        5.0,
+        16.0,
+        0.0
+      ],
+      "surface_id": 61,
+      "u_axis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.30000001192092896
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 0.30000001192092896,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        -0.0,
+        1.0
+      ],
+      "origin": [
+        5.0,
+        8.0,
+        3.4000000953674316
+      ],
+      "surface_id": 62,
+      "u_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "v_axis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "width_m": 8.0
+    },
+    {
+      "caption": "Dark red brick Victorian shopfront facade outside, aged cream plaster and timber panelling inside.",
+      "class_id": 5,
+      "height_m": 0.30000001192092896,
+      "instance_id": 4,
+      "normal": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "origin": [
+        4.699999809265137,
+        8.0,
+        0.0
+      ],
+      "surface_id": 63,
+      "u_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "v_axis": [
+        1.0,
+        -0.0,
+        0.0
+      ],
+      "width_m": 8.0
+    },
+    {
+      "caption": "Scuffed oiled pine floorboards dusted with sawdust inside the hardware shop.",
+      "class_id": 7,
+      "height_m": 7.599999904632568,
+      "instance_id": 5,
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "origin": [
+        -4.800000190734863,
+        8.199999809265137,
+        0.009999999776482582
+      ],
+      "surface_id": 64,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "width_m": 9.600000381469727
+    },
+    {
+      "caption": "Aged off-white plaster ceiling with dark timber beams and pendant lamp cords.",
+      "class_id": 8,
+      "height_m": 7.599999904632568,
+      "instance_id": 6,
+      "normal": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "origin": [
+        -4.800000190734863,
+        15.800000190734863,
+        3.380000114440918
+      ],
+      "surface_id": 65,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "width_m": 9.600000381469727
+    },
+    {
+      "caption": "Timber-framed shop display window showing brass fittings and hand tools behind rain-speckled glass.",
+      "class_id": 12,
+      "height_m": 1.649999976158142,
+      "instance_id": 7,
+      "normal": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "origin": [
+        1.2000000476837158,
+        8.119999885559082,
+        0.8999999761581421
+      ],
+      "surface_id": 66,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        -0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 2.799999952316284
+    },
+    {
+      "caption": "Timber-framed shop display window showing brass fittings and hand tools behind rain-speckled glass.",
+      "class_id": 12,
+      "height_m": 1.649999976158142,
+      "instance_id": 7,
+      "normal": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "origin": [
+        4.0,
+        8.180000305175781,
+        0.8999999761581421
+      ],
+      "surface_id": 67,
+      "u_axis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 2.799999952316284
+    },
+    {
+      "caption": "Timber-framed shop display window showing brass fittings and hand tools behind rain-speckled glass.",
+      "class_id": 12,
+      "height_m": 1.649999976158142,
+      "instance_id": 7,
+      "normal": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        1.2000000476837158,
+        8.180000305175781,
+        0.8999999761581421
+      ],
+      "surface_id": 68,
+      "u_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.05999999865889549
+    },
+    {
+      "caption": "Timber-framed shop display window showing brass fittings and hand tools behind rain-speckled glass.",
+      "class_id": 12,
+      "height_m": 1.649999976158142,
+      "instance_id": 7,
+      "normal": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        4.0,
+        8.119999885559082,
+        0.8999999761581421
+      ],
+      "surface_id": 69,
+      "u_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.05999999865889549
+    },
+    {
+      "caption": "Timber-framed shop display window showing brass fittings and hand tools behind rain-speckled glass.",
+      "class_id": 12,
+      "height_m": 0.05999999865889549,
+      "instance_id": 7,
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "origin": [
+        1.2000000476837158,
+        8.119999885559082,
+        2.549999952316284
+      ],
+      "surface_id": 70,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "width_m": 2.799999952316284
+    },
+    {
+      "caption": "Timber-framed shop display window showing brass fittings and hand tools behind rain-speckled glass.",
+      "class_id": 12,
+      "height_m": 0.05999999865889549,
+      "instance_id": 7,
+      "normal": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "origin": [
+        1.2000000476837158,
+        8.180000305175781,
+        0.8999999761581421
+      ],
+      "surface_id": 71,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "width_m": 2.799999952316284
+    },
+    {
+      "caption": "Weathered dark green painted timber shop door with brass handle and frosted upper glass panel.",
+      "class_id": 10,
+      "height_m": 2.2200000286102295,
+      "instance_id": 8,
+      "normal": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "origin": [
+        0.0,
+        -0.029999999329447746,
+        0.0
+      ],
+      "surface_id": 72,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        -0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 1.1799999475479126
+    },
+    {
+      "caption": "Weathered dark green painted timber shop door with brass handle and frosted upper glass panel.",
+      "class_id": 10,
+      "height_m": 2.2200000286102295,
+      "instance_id": 8,
+      "normal": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "origin": [
+        1.1799999475479126,
+        0.029999999329447746,
+        0.0
+      ],
+      "surface_id": 73,
+      "u_axis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 1.1799999475479126
+    },
+    {
+      "caption": "Weathered dark green painted timber shop door with brass handle and frosted upper glass panel.",
+      "class_id": 10,
+      "height_m": 2.2200000286102295,
+      "instance_id": 8,
+      "normal": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        0.0,
+        0.029999999329447746,
+        0.0
+      ],
+      "surface_id": 74,
+      "u_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.05999999865889549
+    },
+    {
+      "caption": "Weathered dark green painted timber shop door with brass handle and frosted upper glass panel.",
+      "class_id": 10,
+      "height_m": 2.2200000286102295,
+      "instance_id": 8,
+      "normal": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        1.1799999475479126,
+        -0.029999999329447746,
+        0.0
+      ],
+      "surface_id": 75,
+      "u_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.05999999865889549
+    },
+    {
+      "caption": "Weathered dark green painted timber shop door with brass handle and frosted upper glass panel.",
+      "class_id": 10,
+      "height_m": 0.05999999865889549,
+      "instance_id": 8,
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "origin": [
+        0.0,
+        -0.029999999329447746,
+        2.2200000286102295
+      ],
+      "surface_id": 76,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "width_m": 1.1799999475479126
+    },
+    {
+      "caption": "Weathered dark green painted timber shop door with brass handle and frosted upper glass panel.",
+      "class_id": 10,
+      "height_m": 0.05999999865889549,
+      "instance_id": 8,
+      "normal": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "origin": [
+        0.0,
+        0.029999999329447746,
+        0.0
+      ],
+      "surface_id": 77,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "width_m": 1.1799999475479126
+    },
+    {
+      "caption": "Hand-painted dark green enamel fascia sign reading 'KESTREL & SONS IRONMONGERS' in faded gold serif lettering.",
+      "class_id": 15,
+      "height_m": 0.5699999928474426,
+      "instance_id": 9,
+      "normal": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "origin": [
+        -4.199999809265137,
+        7.820000171661377,
+        2.75
+      ],
+      "surface_id": 78,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        -0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 8.399999618530273
+    },
+    {
+      "caption": "Hand-painted dark green enamel fascia sign reading 'KESTREL & SONS IRONMONGERS' in faded gold serif lettering.",
+      "class_id": 15,
+      "height_m": 0.5699999928474426,
+      "instance_id": 9,
+      "normal": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "origin": [
+        4.199999809265137,
+        7.980000019073486,
+        2.75
+      ],
+      "surface_id": 79,
+      "u_axis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 8.399999618530273
+    },
+    {
+      "caption": "Hand-painted dark green enamel fascia sign reading 'KESTREL & SONS IRONMONGERS' in faded gold serif lettering.",
+      "class_id": 15,
+      "height_m": 0.5699999928474426,
+      "instance_id": 9,
+      "normal": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        -4.199999809265137,
+        7.980000019073486,
+        2.75
+      ],
+      "surface_id": 80,
+      "u_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.1599999964237213
+    },
+    {
+      "caption": "Hand-painted dark green enamel fascia sign reading 'KESTREL & SONS IRONMONGERS' in faded gold serif lettering.",
+      "class_id": 15,
+      "height_m": 0.5699999928474426,
+      "instance_id": 9,
+      "normal": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        4.199999809265137,
+        7.820000171661377,
+        2.75
+      ],
+      "surface_id": 81,
+      "u_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.1599999964237213
+    },
+    {
+      "caption": "Hand-painted dark green enamel fascia sign reading 'KESTREL & SONS IRONMONGERS' in faded gold serif lettering.",
+      "class_id": 15,
+      "height_m": 0.1599999964237213,
+      "instance_id": 9,
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "origin": [
+        -4.199999809265137,
+        7.820000171661377,
+        3.319999933242798
+      ],
+      "surface_id": 82,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "width_m": 8.399999618530273
+    },
+    {
+      "caption": "Hand-painted dark green enamel fascia sign reading 'KESTREL & SONS IRONMONGERS' in faded gold serif lettering.",
+      "class_id": 15,
+      "height_m": 0.1599999964237213,
+      "instance_id": 9,
+      "normal": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "origin": [
+        -4.199999809265137,
+        7.980000019073486,
+        2.75
+      ],
+      "surface_id": 83,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "width_m": 8.399999618530273
+    },
+    {
+      "caption": "Long worn oak shop counter with brass vintage cash till, brown twine spool, and brass scale.",
+      "class_id": 14,
+      "height_m": 0.9700000286102295,
+      "instance_id": 10,
+      "normal": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "origin": [
+        -3.799999952316284,
+        13.0,
+        0.009999999776482582
+      ],
+      "surface_id": 84,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        -0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 4.599999904632568
+    },
+    {
+      "caption": "Long worn oak shop counter with brass vintage cash till, brown twine spool, and brass scale.",
+      "class_id": 14,
+      "height_m": 0.9700000286102295,
+      "instance_id": 10,
+      "normal": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "origin": [
+        0.800000011920929,
+        13.850000381469727,
+        0.009999999776482582
+      ],
+      "surface_id": 85,
+      "u_axis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 4.599999904632568
+    },
+    {
+      "caption": "Long worn oak shop counter with brass vintage cash till, brown twine spool, and brass scale.",
+      "class_id": 14,
+      "height_m": 0.9700000286102295,
+      "instance_id": 10,
+      "normal": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        -3.799999952316284,
+        13.850000381469727,
+        0.009999999776482582
+      ],
+      "surface_id": 86,
+      "u_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.8500000238418579
+    },
+    {
+      "caption": "Long worn oak shop counter with brass vintage cash till, brown twine spool, and brass scale.",
+      "class_id": 14,
+      "height_m": 0.9700000286102295,
+      "instance_id": 10,
+      "normal": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        0.800000011920929,
+        13.0,
+        0.009999999776482582
+      ],
+      "surface_id": 87,
+      "u_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.8500000238418579
+    },
+    {
+      "caption": "Long worn oak shop counter with brass vintage cash till, brown twine spool, and brass scale.",
+      "class_id": 14,
+      "height_m": 0.8500000238418579,
+      "instance_id": 10,
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "origin": [
+        -3.799999952316284,
+        13.0,
+        0.9800000190734863
+      ],
+      "surface_id": 88,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "width_m": 4.599999904632568
+    },
+    {
+      "caption": "Long worn oak shop counter with brass vintage cash till, brown twine spool, and brass scale.",
+      "class_id": 14,
+      "height_m": 0.8500000238418579,
+      "instance_id": 10,
+      "normal": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "origin": [
+        -3.799999952316284,
+        13.850000381469727,
+        0.009999999776482582
+      ],
+      "surface_id": 89,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "width_m": 4.599999904632568
+    },
+    {
+      "caption": "Floor-to-ceiling wooden shelving unit packed with colourful tins of gloss paint, brushes, and boxes of brass screws.",
+      "class_id": 14,
+      "height_m": 2.440000057220459,
+      "instance_id": 11,
+      "normal": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "origin": [
+        3.950000047683716,
+        9.600000381469727,
+        0.009999999776482582
+      ],
+      "surface_id": 90,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        -0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.699999988079071
+    },
+    {
+      "caption": "Floor-to-ceiling wooden shelving unit packed with colourful tins of gloss paint, brushes, and boxes of brass screws.",
+      "class_id": 14,
+      "height_m": 2.440000057220459,
+      "instance_id": 11,
+      "normal": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "origin": [
+        4.650000095367432,
+        14.800000190734863,
+        0.009999999776482582
+      ],
+      "surface_id": 91,
+      "u_axis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.699999988079071
+    },
+    {
+      "caption": "Floor-to-ceiling wooden shelving unit packed with colourful tins of gloss paint, brushes, and boxes of brass screws.",
+      "class_id": 14,
+      "height_m": 2.440000057220459,
+      "instance_id": 11,
+      "normal": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        3.950000047683716,
+        14.800000190734863,
+        0.009999999776482582
+      ],
+      "surface_id": 92,
+      "u_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 5.199999809265137
+    },
+    {
+      "caption": "Floor-to-ceiling wooden shelving unit packed with colourful tins of gloss paint, brushes, and boxes of brass screws.",
+      "class_id": 14,
+      "height_m": 2.440000057220459,
+      "instance_id": 11,
+      "normal": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        4.650000095367432,
+        9.600000381469727,
+        0.009999999776482582
+      ],
+      "surface_id": 93,
+      "u_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 5.199999809265137
+    },
+    {
+      "caption": "Floor-to-ceiling wooden shelving unit packed with colourful tins of gloss paint, brushes, and boxes of brass screws.",
+      "class_id": 14,
+      "height_m": 5.199999809265137,
+      "instance_id": 11,
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "origin": [
+        3.950000047683716,
+        9.600000381469727,
+        2.450000047683716
+      ],
+      "surface_id": 94,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "width_m": 0.699999988079071
+    },
+    {
+      "caption": "Floor-to-ceiling wooden shelving unit packed with colourful tins of gloss paint, brushes, and boxes of brass screws.",
+      "class_id": 14,
+      "height_m": 5.199999809265137,
+      "instance_id": 11,
+      "normal": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "origin": [
+        3.950000047683716,
+        14.800000190734863,
+        0.009999999776482582
+      ],
+      "surface_id": 95,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "width_m": 0.699999988079071
+    },
+    {
+      "caption": "Weathered Victorian brick textile mill with tall arched factory windows and iron drainpipes.",
+      "class_id": 5,
+      "height_m": 11.0,
+      "instance_id": 12,
+      "normal": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "origin": [
+        -14.0,
+        -16.0,
+        0.0
+      ],
+      "surface_id": 96,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        -0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 28.0
+    },
+    {
+      "caption": "Weathered Victorian brick textile mill with tall arched factory windows and iron drainpipes.",
+      "class_id": 5,
+      "height_m": 11.0,
+      "instance_id": 12,
+      "normal": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "origin": [
+        14.0,
+        -8.0,
+        0.0
+      ],
+      "surface_id": 97,
+      "u_axis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 28.0
+    },
+    {
+      "caption": "Weathered Victorian brick textile mill with tall arched factory windows and iron drainpipes.",
+      "class_id": 5,
+      "height_m": 11.0,
+      "instance_id": 12,
+      "normal": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        -14.0,
+        -8.0,
+        0.0
+      ],
+      "surface_id": 98,
+      "u_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 8.0
+    },
+    {
+      "caption": "Weathered Victorian brick textile mill with tall arched factory windows and iron drainpipes.",
+      "class_id": 5,
+      "height_m": 11.0,
+      "instance_id": 12,
+      "normal": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        14.0,
+        -16.0,
+        0.0
+      ],
+      "surface_id": 99,
+      "u_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 8.0
+    },
+    {
+      "caption": "Weathered Victorian brick textile mill with tall arched factory windows and iron drainpipes.",
+      "class_id": 5,
+      "height_m": 8.0,
+      "instance_id": 12,
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "origin": [
+        -14.0,
+        -16.0,
+        11.0
+      ],
+      "surface_id": 100,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "width_m": 28.0
+    },
+    {
+      "caption": "Weathered Victorian brick textile mill with tall arched factory windows and iron drainpipes.",
+      "class_id": 5,
+      "height_m": 8.0,
+      "instance_id": 12,
+      "normal": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "origin": [
+        -14.0,
+        -8.0,
+        0.0
+      ],
+      "surface_id": 101,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "width_m": 28.0
+    },
+    {
+      "caption": "Terraced soot-darkened red brick rowhouse with shuttered ground-floor windows.",
+      "class_id": 5,
+      "height_m": 8.0,
+      "instance_id": 13,
+      "normal": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "origin": [
+        -18.0,
+        8.0,
+        0.0
+      ],
+      "surface_id": 102,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        -0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 13.0
+    },
+    {
+      "caption": "Terraced soot-darkened red brick rowhouse with shuttered ground-floor windows.",
+      "class_id": 5,
+      "height_m": 8.0,
+      "instance_id": 13,
+      "normal": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "origin": [
+        -5.0,
+        16.0,
+        0.0
+      ],
+      "surface_id": 103,
+      "u_axis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 13.0
+    },
+    {
+      "caption": "Terraced soot-darkened red brick rowhouse with shuttered ground-floor windows.",
+      "class_id": 5,
+      "height_m": 8.0,
+      "instance_id": 13,
+      "normal": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        -18.0,
+        16.0,
+        0.0
+      ],
+      "surface_id": 104,
+      "u_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 8.0
+    },
+    {
+      "caption": "Terraced soot-darkened red brick rowhouse with shuttered ground-floor windows.",
+      "class_id": 5,
+      "height_m": 8.0,
+      "instance_id": 13,
+      "normal": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        -5.0,
+        8.0,
+        0.0
+      ],
+      "surface_id": 105,
+      "u_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 8.0
+    },
+    {
+      "caption": "Terraced soot-darkened red brick rowhouse with shuttered ground-floor windows.",
+      "class_id": 5,
+      "height_m": 8.0,
+      "instance_id": 13,
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "origin": [
+        -18.0,
+        8.0,
+        8.0
+      ],
+      "surface_id": 106,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "width_m": 13.0
+    },
+    {
+      "caption": "Terraced soot-darkened red brick rowhouse with shuttered ground-floor windows.",
+      "class_id": 5,
+      "height_m": 8.0,
+      "instance_id": 13,
+      "normal": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "origin": [
+        -18.0,
+        16.0,
+        0.0
+      ],
+      "surface_id": 107,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "width_m": 13.0
+    },
+    {
+      "caption": "Corner stone-trimmed brick tenement with iron railings and weathered shop blinds.",
+      "class_id": 5,
+      "height_m": 9.0,
+      "instance_id": 14,
+      "normal": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "origin": [
+        5.0,
+        8.0,
+        0.0
+      ],
+      "surface_id": 108,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        -0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 13.0
+    },
+    {
+      "caption": "Corner stone-trimmed brick tenement with iron railings and weathered shop blinds.",
+      "class_id": 5,
+      "height_m": 9.0,
+      "instance_id": 14,
+      "normal": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "origin": [
+        18.0,
+        16.0,
+        0.0
+      ],
+      "surface_id": 109,
+      "u_axis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 13.0
+    },
+    {
+      "caption": "Corner stone-trimmed brick tenement with iron railings and weathered shop blinds.",
+      "class_id": 5,
+      "height_m": 9.0,
+      "instance_id": 14,
+      "normal": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        5.0,
+        16.0,
+        0.0
+      ],
+      "surface_id": 110,
+      "u_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 8.0
+    },
+    {
+      "caption": "Corner stone-trimmed brick tenement with iron railings and weathered shop blinds.",
+      "class_id": 5,
+      "height_m": 9.0,
+      "instance_id": 14,
+      "normal": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        18.0,
+        8.0,
+        0.0
+      ],
+      "surface_id": 111,
+      "u_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 8.0
+    },
+    {
+      "caption": "Corner stone-trimmed brick tenement with iron railings and weathered shop blinds.",
+      "class_id": 5,
+      "height_m": 8.0,
+      "instance_id": 14,
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "origin": [
+        5.0,
+        8.0,
+        9.0
+      ],
+      "surface_id": 112,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "width_m": 13.0
+    },
+    {
+      "caption": "Corner stone-trimmed brick tenement with iron railings and weathered shop blinds.",
+      "class_id": 5,
+      "height_m": 8.0,
+      "instance_id": 14,
+      "normal": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "origin": [
+        5.0,
+        16.0,
+        0.0
+      ],
+      "surface_id": 113,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "width_m": 13.0
+    },
+    {
+      "caption": "Low stone parapet wall overlooking the misty river embankment.",
+      "class_id": 4,
+      "height_m": 1.2999999523162842,
+      "instance_id": 15,
+      "normal": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "origin": [
+        -20.5,
+        -8.0,
+        0.0
+      ],
+      "surface_id": 114,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        -0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.699999988079071
+    },
+    {
+      "caption": "Low stone parapet wall overlooking the misty river embankment.",
+      "class_id": 4,
+      "height_m": 1.2999999523162842,
+      "instance_id": 15,
+      "normal": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "origin": [
+        -19.799999237060547,
+        8.0,
+        0.0
+      ],
+      "surface_id": 115,
+      "u_axis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.699999988079071
+    },
+    {
+      "caption": "Low stone parapet wall overlooking the misty river embankment.",
+      "class_id": 4,
+      "height_m": 1.2999999523162842,
+      "instance_id": 15,
+      "normal": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        -20.5,
+        8.0,
+        0.0
+      ],
+      "surface_id": 116,
+      "u_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 16.0
+    },
+    {
+      "caption": "Low stone parapet wall overlooking the misty river embankment.",
+      "class_id": 4,
+      "height_m": 1.2999999523162842,
+      "instance_id": 15,
+      "normal": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        -19.799999237060547,
+        -8.0,
+        0.0
+      ],
+      "surface_id": 117,
+      "u_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 16.0
+    },
+    {
+      "caption": "Low stone parapet wall overlooking the misty river embankment.",
+      "class_id": 4,
+      "height_m": 16.0,
+      "instance_id": 15,
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "origin": [
+        -20.5,
+        -8.0,
+        1.2999999523162842
+      ],
+      "surface_id": 118,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "width_m": 0.699999988079071
+    },
+    {
+      "caption": "Low stone parapet wall overlooking the misty river embankment.",
+      "class_id": 4,
+      "height_m": 16.0,
+      "instance_id": 15,
+      "normal": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "origin": [
+        -20.5,
+        8.0,
+        0.0
+      ],
+      "surface_id": 119,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "width_m": 0.699999988079071
+    },
+    {
+      "caption": "Brick railway viaduct arch crossing the end of the street.",
+      "class_id": 4,
+      "height_m": 7.5,
+      "instance_id": 16,
+      "normal": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "origin": [
+        19.799999237060547,
+        -8.0,
+        0.0
+      ],
+      "surface_id": 120,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        -0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 1.0
+    },
+    {
+      "caption": "Brick railway viaduct arch crossing the end of the street.",
+      "class_id": 4,
+      "height_m": 7.5,
+      "instance_id": 16,
+      "normal": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "origin": [
+        20.799999237060547,
+        8.0,
+        0.0
+      ],
+      "surface_id": 121,
+      "u_axis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 1.0
+    },
+    {
+      "caption": "Brick railway viaduct arch crossing the end of the street.",
+      "class_id": 4,
+      "height_m": 7.5,
+      "instance_id": 16,
+      "normal": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        19.799999237060547,
+        8.0,
+        0.0
+      ],
+      "surface_id": 122,
+      "u_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 16.0
+    },
+    {
+      "caption": "Brick railway viaduct arch crossing the end of the street.",
+      "class_id": 4,
+      "height_m": 7.5,
+      "instance_id": 16,
+      "normal": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        20.799999237060547,
+        -8.0,
+        0.0
+      ],
+      "surface_id": 123,
+      "u_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 16.0
+    },
+    {
+      "caption": "Brick railway viaduct arch crossing the end of the street.",
+      "class_id": 4,
+      "height_m": 16.0,
+      "instance_id": 16,
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "origin": [
+        19.799999237060547,
+        -8.0,
+        7.5
+      ],
+      "surface_id": 124,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "width_m": 1.0
+    },
+    {
+      "caption": "Brick railway viaduct arch crossing the end of the street.",
+      "class_id": 4,
+      "height_m": 16.0,
+      "instance_id": 16,
+      "normal": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "origin": [
+        19.799999237060547,
+        8.0,
+        0.0
+      ],
+      "surface_id": 125,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "width_m": 1.0
+    },
+    {
+      "caption": "Dark steel overhead tram catenary wire spanning the length of Tram Street.",
+      "class_id": 13,
+      "height_m": 0.07999999821186066,
+      "instance_id": 17,
+      "normal": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "origin": [
+        -20.0,
+        -0.03999999910593033,
+        5.800000190734863
+      ],
+      "surface_id": 126,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        -0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 40.0
+    },
+    {
+      "caption": "Dark steel overhead tram catenary wire spanning the length of Tram Street.",
+      "class_id": 13,
+      "height_m": 0.07999999821186066,
+      "instance_id": 17,
+      "normal": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "origin": [
+        20.0,
+        0.03999999910593033,
+        5.800000190734863
+      ],
+      "surface_id": 127,
+      "u_axis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 40.0
+    },
+    {
+      "caption": "Dark steel overhead tram catenary wire spanning the length of Tram Street.",
+      "class_id": 13,
+      "height_m": 0.07999999821186066,
+      "instance_id": 17,
+      "normal": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        -20.0,
+        0.03999999910593033,
+        5.800000190734863
+      ],
+      "surface_id": 128,
+      "u_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.07999999821186066
+    },
+    {
+      "caption": "Dark steel overhead tram catenary wire spanning the length of Tram Street.",
+      "class_id": 13,
+      "height_m": 0.07999999821186066,
+      "instance_id": 17,
+      "normal": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        20.0,
+        -0.03999999910593033,
+        5.800000190734863
+      ],
+      "surface_id": 129,
+      "u_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.07999999821186066
+    },
+    {
+      "caption": "Dark steel overhead tram catenary wire spanning the length of Tram Street.",
+      "class_id": 13,
+      "height_m": 0.07999999821186066,
+      "instance_id": 17,
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "origin": [
+        -20.0,
+        -0.03999999910593033,
+        5.880000114440918
+      ],
+      "surface_id": 130,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "width_m": 40.0
+    },
+    {
+      "caption": "Dark steel overhead tram catenary wire spanning the length of Tram Street.",
+      "class_id": 13,
+      "height_m": 0.07999999821186066,
+      "instance_id": 17,
+      "normal": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "origin": [
+        -20.0,
+        0.03999999910593033,
+        5.800000190734863
+      ],
+      "surface_id": 131,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "width_m": 40.0
+    },
+    {
+      "caption": "Enamel industrial pendant lamp glowing with warm tungsten light above the hardware counter.",
+      "class_id": 17,
+      "height_m": 0.20000000298023224,
+      "instance_id": 18,
+      "normal": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "origin": [
+        -0.30000001192092896,
+        11.699999809265137,
+        2.8499999046325684
+      ],
+      "surface_id": 132,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        -0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.6000000238418579
+    },
+    {
+      "caption": "Enamel industrial pendant lamp glowing with warm tungsten light above the hardware counter.",
+      "class_id": 17,
+      "height_m": 0.20000000298023224,
+      "instance_id": 18,
+      "normal": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "origin": [
+        0.30000001192092896,
+        12.300000190734863,
+        2.8499999046325684
+      ],
+      "surface_id": 133,
+      "u_axis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.6000000238418579
+    },
+    {
+      "caption": "Enamel industrial pendant lamp glowing with warm tungsten light above the hardware counter.",
+      "class_id": 17,
+      "height_m": 0.20000000298023224,
+      "instance_id": 18,
+      "normal": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        -0.30000001192092896,
+        12.300000190734863,
+        2.8499999046325684
+      ],
+      "surface_id": 134,
+      "u_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.6000000238418579
+    },
+    {
+      "caption": "Enamel industrial pendant lamp glowing with warm tungsten light above the hardware counter.",
+      "class_id": 17,
+      "height_m": 0.20000000298023224,
+      "instance_id": 18,
+      "normal": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        0.30000001192092896,
+        11.699999809265137,
+        2.8499999046325684
+      ],
+      "surface_id": 135,
+      "u_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.6000000238418579
+    },
+    {
+      "caption": "Enamel industrial pendant lamp glowing with warm tungsten light above the hardware counter.",
+      "class_id": 17,
+      "height_m": 0.6000000238418579,
+      "instance_id": 18,
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "origin": [
+        -0.30000001192092896,
+        11.699999809265137,
+        3.049999952316284
+      ],
+      "surface_id": 136,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "width_m": 0.6000000238418579
+    },
+    {
+      "caption": "Enamel industrial pendant lamp glowing with warm tungsten light above the hardware counter.",
+      "class_id": 17,
+      "height_m": 0.6000000238418579,
+      "instance_id": 18,
+      "normal": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "origin": [
+        -0.30000001192092896,
+        12.300000190734863,
+        2.8499999046325684
+      ],
+      "surface_id": 137,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "width_m": 0.6000000238418579
+    },
+    {
+      "caption": "Pedestrian in a dark wool raincoat walking steadily along the damp stone pavement.",
+      "class_id": 18,
+      "height_m": 1.7200000286102295,
+      "instance_id": 19,
+      "normal": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "origin": [
+        -0.2199999988079071,
+        -0.2199999988079071,
+        0.0
+      ],
+      "surface_id": 138,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        -0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.4399999976158142
+    },
+    {
+      "caption": "Pedestrian in a dark wool raincoat walking steadily along the damp stone pavement.",
+      "class_id": 18,
+      "height_m": 1.7200000286102295,
+      "instance_id": 19,
+      "normal": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "origin": [
+        0.2199999988079071,
+        0.2199999988079071,
+        0.0
+      ],
+      "surface_id": 139,
+      "u_axis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.4399999976158142
+    },
+    {
+      "caption": "Pedestrian in a dark wool raincoat walking steadily along the damp stone pavement.",
+      "class_id": 18,
+      "height_m": 1.7200000286102295,
+      "instance_id": 19,
+      "normal": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        -0.2199999988079071,
+        0.2199999988079071,
+        0.0
+      ],
+      "surface_id": 140,
+      "u_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.4399999976158142
+    },
+    {
+      "caption": "Pedestrian in a dark wool raincoat walking steadily along the damp stone pavement.",
+      "class_id": 18,
+      "height_m": 1.7200000286102295,
+      "instance_id": 19,
+      "normal": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "origin": [
+        0.2199999988079071,
+        -0.2199999988079071,
+        0.0
+      ],
+      "surface_id": 141,
+      "u_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.4399999976158142
+    },
+    {
+      "caption": "Pedestrian in a dark wool raincoat walking steadily along the damp stone pavement.",
+      "class_id": 18,
+      "height_m": 0.4399999976158142,
+      "instance_id": 19,
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "origin": [
+        -0.2199999988079071,
+        -0.2199999988079071,
+        1.7200000286102295
+      ],
+      "surface_id": 142,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "width_m": 0.4399999976158142
+    },
+    {
+      "caption": "Pedestrian in a dark wool raincoat walking steadily along the damp stone pavement.",
+      "class_id": 18,
+      "height_m": 0.4399999976158142,
+      "instance_id": 19,
+      "normal": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "origin": [
+        -0.2199999988079071,
+        0.2199999988079071,
+        0.0
+      ],
+      "surface_id": 143,
+      "u_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "v_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "width_m": 0.4399999976158142
+    }
+  ],
+  "zones": [
+    {
+      "ambient_rgb": [
+        0.55,
+        0.59,
+        0.64
+      ],
+      "caption": "Wet brick industrial street under overcast northern sky, granite kerbs, stone flagstones, overhead tram wires.",
+      "ceiling_z": 100.0,
+      "floor_slope": [
+        0.0,
+        0.0
+      ],
+      "floor_z": 0.0,
+      "kind": "exterior",
+      "name": "stub_tram_street",
+      "parent_building_id": null,
+      "polygon_2d": [
+        [
+          -20.0,
+          -8.0
+        ],
+        [
+          20.0,
+          -8.0
+        ],
+        [
+          20.0,
+          8.0
+        ],
+        [
+          -20.0,
+          8.0
+        ]
+      ],
+      "slope_origin": [
+        0.0,
+        0.0
+      ],
+      "zone_id": 1
+    },
+    {
+      "ambient_rgb": [
+        0.35,
+        0.3,
+        0.24
+      ],
+      "caption": "Warm dimly lit old hardware shop interior with timber shelves, counter, paint tins, and worn floorboards.",
+      "ceiling_z": 3.4,
+      "floor_slope": [
+        0.0,
+        0.0
+      ],
+      "floor_z": 0.0,
+      "kind": "interior",
+      "name": "stub_hardware_shop",
+      "parent_building_id": 1,
+      "polygon_2d": [
+        [
+          -4.7,
+          8.3
+        ],
+        [
+          4.7,
+          8.3
+        ],
+        [
+          4.7,
+          15.7
+        ],
+        [
+          -4.7,
+          15.7
+        ]
+      ],
+      "slope_origin": [
+        0.0,
+        0.0
+      ],
+      "zone_id": 2
+    }
+  ]
+}

@@ -1,0 +1,167 @@
+{
+  "district": "coral_mile",
+  "description": "20 fixed, visually unmistakable original objects across Coral Mile (Miami-style coastal district) for MVP requirement P2.",
+  "objects": [
+    {
+      "id": "P2_01",
+      "name": "solano_fascia_sign",
+      "zone": "flamingo_avenue",
+      "class": "sign_proxy",
+      "placement": "above_hardware_corner_door",
+      "caption": "Unlit turquoise painted corner fascia sign reading 'SOLANO HARDWARE' in crisp white lettering on faded coral-pink Art Deco stucco beneath a tall twenty-two-storey white balcony apartment building."
+    },
+    {
+      "id": "P2_02",
+      "name": "flamingo_yellow_hydrant",
+      "zone": "flamingo_avenue",
+      "class": "fixture_proxy",
+      "placement": "sidewalk_west_of_hardware_shop",
+      "caption": "Sun-bleached bright yellow cast-iron municipal fire hydrant bolted beside the red-painted concrete corner kerb."
+    },
+    {
+      "id": "P2_03",
+      "name": "flamingo_bus_stop_sign",
+      "zone": "flamingo_avenue",
+      "class": "sign_proxy",
+      "placement": "south_sidewalk_flamingo_avenue",
+      "caption": "Galvanised steel coastal transit signpost with teal-and-white metal route plaque reading 'COASTAL LOOP 14 — CORAL MILE'."
+    },
+    {
+      "id": "P2_04",
+      "name": "hardware_sidewalk_aframe",
+      "zone": "flamingo_avenue",
+      "class": "sign_proxy",
+      "placement": "sidewalk_beside_hardware_door",
+      "caption": "White plastic pavement A-frame sign with bold turquoise lettering reading 'KEYS CUT · MARINE PAINT · PVC'."
+    },
+    {
+      "id": "P2_05",
+      "name": "flamingo_newspaper_box",
+      "zone": "flamingo_avenue",
+      "class": "fixture_proxy",
+      "placement": "corner_flamingo_avenue_viaduct_lane",
+      "caption": "Weathered turquoise-and-white metal sidewalk newspaper dispenser box with clear plexiglass front window beside a palm trunk."
+    },
+    {
+      "id": "P2_06",
+      "name": "solano_checkout_counter",
+      "zone": "hardware_shop",
+      "class": "furniture_proxy",
+      "placement": "interior_west_side",
+      "caption": "Worn pale-mint laminate hardware service counter topped with a chrome-trimmed cash register and heavy yellow packing-tape dispenser."
+    },
+    {
+      "id": "P2_07",
+      "name": "solano_paint_tin_rack",
+      "zone": "hardware_shop",
+      "class": "furniture_proxy",
+      "placement": "interior_east_wall",
+      "caption": "Floor-to-ceiling grey steel shelving unit packed with gallon tins of 'Tropic Shield' stucco paint in coral, seafoam, and bright white."
+    },
+    {
+      "id": "P2_08",
+      "name": "solano_tool_pegboard",
+      "zone": "hardware_shop",
+      "class": "fixture_proxy",
+      "placement": "interior_north_wall",
+      "caption": "White perforated pegboard wall hanging steel claw hammers, handsaws, yellow spirit levels, and masonry trowels."
+    },
+    {
+      "id": "P2_09",
+      "name": "solano_marine_bolt_cabinet",
+      "zone": "hardware_shop",
+      "class": "furniture_proxy",
+      "placement": "interior_center_rear",
+      "caption": "Galvanised steel compartmentalised stainless-steel marine bolt and brass hinge bin cabinet with hand-numbered bin labels."
+    },
+    {
+      "id": "P2_10",
+      "name": "solano_restroom_plaque",
+      "zone": "hardware_shop",
+      "class": "sign_proxy",
+      "placement": "beside_restroom_door",
+      "caption": "Small turquoise-and-white plastic wall plaque with a bold white arrow reading 'RESTROOM' beside the rear interior door."
+    },
+    {
+      "id": "P2_11",
+      "name": "restroom_wall_sink",
+      "zone": "restroom",
+      "class": "fixture_proxy",
+      "placement": "restroom_west_wall",
+      "caption": "Compact white porcelain wall-mounted sink with chrome lever taps and a translucent pink liquid soap dispenser."
+    },
+    {
+      "id": "P2_12",
+      "name": "restroom_chrome_mirror",
+      "zone": "restroom",
+      "class": "fixture_proxy",
+      "placement": "restroom_above_sink",
+      "tags": ["mirror"],
+      "caption": "Water-spotted rectangular glass wall mirror in a thin brushed-chrome frame mounted on pale seafoam ceramic tiles above the sink."
+    },
+    {
+      "id": "P2_13",
+      "name": "restroom_ceramic_toilet",
+      "zone": "restroom",
+      "class": "fixture_proxy",
+      "placement": "restroom_north_wall",
+      "caption": "White ceramic flush toilet beside a brushed-steel wall-mounted toilet paper dispenser on speckled grey terrazzo."
+    },
+    {
+      "id": "P2_14",
+      "name": "canal_cleat_bollard",
+      "zone": "pelican_canal_walk",
+      "class": "fixture_proxy",
+      "placement": "canal_seawall_edge",
+      "caption": "Salt-crusted white painted cast-iron marine mooring cleat bollard bolted to the concrete seawall with coiled blue nylon dock line."
+    },
+    {
+      "id": "P2_15",
+      "name": "cafecito_fascia_sign",
+      "zone": "pelican_canal_walk",
+      "class": "sign_proxy",
+      "placement": "above_cafe_front_door",
+      "caption": "Coral-and-white painted art-deco fascia board reading 'CAFECITO VERDE' above a teal-and-white striped canvas awning and walk-up coffee window."
+    },
+    {
+      "id": "P2_16",
+      "name": "cafecito_espresso_bar",
+      "zone": "cafe",
+      "class": "furniture_proxy",
+      "placement": "cafe_rear_counter",
+      "caption": "White marble-topped espresso counter holding a gleaming chrome lever espresso machine and a curved glass pastelito display case."
+    },
+    {
+      "id": "P2_17",
+      "name": "laundry_fascia_sign",
+      "zone": "breeze_cut",
+      "class": "sign_proxy",
+      "placement": "above_laundry_front_door",
+      "caption": "Retro coral-and-teal painted storefront fascia sign reading 'SUNBURST COIN WASH — 24 HRS' on pale-yellow stucco."
+    },
+    {
+      "id": "P2_18",
+      "name": "laundry_washer_bank",
+      "zone": "laundry",
+      "class": "furniture_proxy",
+      "placement": "laundry_side_wall",
+      "caption": "Row of four brushed-steel commercial front-loading washing machines with dark circular glass porthole doors along cream-and-teal vinyl tiles."
+    },
+    {
+      "id": "P2_19",
+      "name": "viaduct_pier_plate",
+      "zone": "viaduct_lane",
+      "class": "sign_proxy",
+      "placement": "elevated_rail_pier",
+      "caption": "Bolted reflective white-and-teal steel transit pier identification plate reading 'PIER 24 · COASTAL LINE' on raw ribbed concrete."
+    },
+    {
+      "id": "P2_20",
+      "name": "viaduct_palm_mural",
+      "zone": "viaduct_lane",
+      "class": "sign_proxy",
+      "placement": "peach_block_exterior_wall",
+      "caption": "Sun-faded turquoise and coral hand-painted wall mural reading 'BISCAYNE ICE & BAIT — EST. 1962' on weathered pale-peach stucco."
+    }
+  ]
+}
