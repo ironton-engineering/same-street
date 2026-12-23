@@ -1,0 +1,58 @@
+{
+ "P1": {
+  "interim": true,
+  "why": "So far: 40 of 40 views the same on the return (start, shop, bathroom, café, laundry); 152 of 152 on the passes in between. Verdict waits for the judge",
+  "evidence": [
+   "out/run2/walk/pictures/return_start.jpg",
+   "out/run2/walk/pictures/return_hardware_shop.jpg",
+   "out/run2/walk/pictures/return_restroom.jpg",
+   "out/run2/walk/pictures/return_cafe.jpg",
+   "out/run2/walk/pictures/return_laundry.jpg"
+  ]
+ },
+ "P3": {
+  "interim": true,
+  "why": "So far: 4 of 4 doors as left on the return and 4 of 4 after 30 minutes. Whether each opened door also looks open waits for the judge",
+  "evidence": [
+   "out/run2/walk/play/events.jsonl"
+  ]
+ },
+ "P4": {
+  "interim": true,
+  "why": "So far: after 5.4 minutes 40 of 40 views the same and 4 of 4 doors as left; after 30.3 minutes 24 of 24 views and 4 of 4 doors. The 20 things wait for the judge",
+  "evidence": [
+   "out/run2/walk/pictures/return_start.jpg",
+   "out/run2/walk/pictures/return_hardware_shop.jpg",
+   "out/run2/walk/pictures/return_restroom.jpg",
+   "out/run2_after30.jpg"
+  ]
+ },
+ "E1": {
+  "interim": true,
+  "why": "So far: hand-written shapes drawn on the street 0 times, painted figures 247,217 times (35,585 cars, 211,632 people). Verdict waits for the judge",
+  "evidence": [
+   "out/run2/walk/play/events.jsonl"
+  ]
+ },
+ "C2": {
+  "interim": true,
+  "why": "So far: past 7 of 7 corners and street middles and back at the start, 8 of 8 views there the same. Whether the rooms fit inside their buildings needs a look",
+  "evidence": [
+   "out/run2/walk/pictures/return_start.jpg"
+  ]
+ },
+ "C1": {
+  "interim": true,
+  "why": "So far: 4 of 4 closed doors held. The other 12 tries at walls and furniture wait for the judge",
+  "evidence": [
+   "out/run2/walk/play/events.jsonl"
+  ]
+ },
+ "M1": {
+  "interim": true,
+  "why": "So far: no network in the whole walk of 61.3 minutes. Verdict waits for the reload",
+  "evidence": [
+   "out/run2/walk/play/process.json"
+  ]
+ }
+}
