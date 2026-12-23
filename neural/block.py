@@ -366,6 +366,9 @@ class Block:
         """Take places out again."""
         mem = self.S.im.mem
         mem.frames = [f for f in mem.frames if f.spot not in spots]
+        for s in self.placed:
+            if s["spot"] in spots:
+                (self.out / f"panos/{s['spot']:02d}_{s['name']}.jpg").unlink(missing_ok=True)
         mem._probe = []                                                     # made anew when first needed
         self.placed = [s for s in self.placed if s["spot"] not in spots]
 
