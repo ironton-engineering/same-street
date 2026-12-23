@@ -23,7 +23,7 @@ N, FPS, EACH = 240, 24, 6                    # frames per clip, and game clips f
 
 
 def write(frames, path):
-    h, w = frames[0].shape[:2]; p = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(FPS), "-i", "-", "-an", "-map_metadata", "-1", "-fflags", "+bitexact", "-c:v", "libx264", "-preset", "medium", "-crf", "21", "-maxrate", "6M", "-bufsize", "12M", "-pix_fmt", "yuv420p", "-threads", "4", "-movflags", "+faststart", str(path)], stdin=subprocess.PIPE)
+    h, w = frames[0].shape[:2]; p = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(FPS), "-i", "-", "-an", "-map_metadata", "-1", "-fflags", "+bitexact", "-c:v", "libx264", "-preset", "medium", "-crf", "21", "-maxrate", "4500k", "-bufsize", "9M", "-pix_fmt", "yuv420p", "-threads", "4", "-movflags", "+faststart", str(path)], stdin=subprocess.PIPE)
     for f in frames: p.stdin.write(np.ascontiguousarray(f).tobytes())
     p.stdin.close(); assert p.wait() == 0 and len(frames) == N, (path, len(frames))
 

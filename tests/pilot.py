@@ -88,7 +88,7 @@ class Pilot:
 
     def free(self, x, y, seen):
         k = (round(x / .25), round(y / .25))
-        if k not in seen: nx, ny, hit = self.w.occupancy.resolve_horizontal_collision(k[0] * .25, k[1] * .25, self.p.pos[2], radius=self.p.radius + .04, height=self.p.height); seen[k] = not hit
+        if k not in seen: nx, ny, hit = self.w.field().resolve_horizontal_collision(k[0] * .25, k[1] * .25, self.p.pos[2], radius=self.p.radius + .04, height=self.p.height); seen[k] = not hit
         return seen[k]
 
     def route(self, goal, most=6000):
