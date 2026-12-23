@@ -54,6 +54,7 @@ DRAWN = dict(watched=False, hand_car=0, hand_person=0, painted_car=0, painted_pe
 def watch_drawing():
     """E1: count what the game draws on the street. The shapes written by hand in live/actors.py (car: _car, person: _capsule) count when they are read for a picture, the painted ones when they are asked for their picture."""
     try:
+        os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")       # as live/play.py has it: torch is loaded here first
         from live import actors, car_shop, people_shop
         def count(cls, name, what):
             def get(self): DRAWN[what] += 1; return self.__dict__["_" + name]
