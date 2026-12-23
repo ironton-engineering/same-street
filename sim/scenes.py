@@ -1,7 +1,7 @@
 """Simulated streets in Blender, each modelled after a real walking video, where every distance is known. They measure the engine and are never part of the game.
 
-blender -b --factory-startup -P sim/scenes.py -- <scene> spots 0,4,8 [width 2880] [samples 64]   true pictures, distances and object numbers
-blender -b --factory-startup -P sim/scenes.py -- <scene> video 16 12 2048                          360 walk: metres, frames per second, width
+blender -b --factory-startup -P sim/scenes.py -- <scene> spots 0,4,8 [width 2880] [samples 24]   true pictures, distances and object numbers
+blender -b --factory-startup -P sim/scenes.py -- <scene> video 16 12 2880 [samples 6]             360 walk: metres, frames per second, width. The denoiser does the rest: 12 samples look like 160
 blender -b --factory-startup -P sim/scenes.py -- <scene> photo <yaw,yaw> <file_%d.jpg> [x 0] [width 960]   ordinary camera views, to hold next to the real video
 
 deira     dubai_naif_00179: a sunny shopping street seen from its pavement. Shops an arm's length to the left, cars, plaster blocks.
@@ -465,15 +465,15 @@ def shot(x, width, samples, tall, path, layers):
 
 
 if MODE == "spots":
-    W, N = int(argv[3]) if len(argv) > 3 else 2880, int(argv[4]) if len(argv) > 4 else 64
+    W, N = int(argv[3]) if len(argv) > 3 else 2880, int(argv[4]) if len(argv) > 4 else 24
     for x in argv[2].split(","): shot(float(x), W, N, 120.0, f"{OUT}/spot_{float(x):05.1f}", True); print("SPOT", x, flush=True)
 elif MODE == "photo":
     W = int(argv[5]) if len(argv) > 5 else 960; cam.type, cam.angle = "PERSP", math.radians(72); co.location = (float(argv[4]) if len(argv) > 4 else 0, 0, 1.65); r.resolution_x, r.resolution_y, cy.samples = W, W * 9 // 16, 48; s = r.image_settings; s.file_format = "JPEG"; s.quality = 93
     for yaw in argv[2].split(","): co.rotation_euler = (math.radians(91), 0, math.radians(float(yaw) - 90)); r.filepath = os.path.abspath(argv[3].replace("%d", yaw)); bpy.ops.render.render(write_still=True)
 elif MODE == "video":
-    metres, fps, W = float(argv[2]), int(argv[3]), int(argv[4]); N = int(metres / 1.4 * fps) + 1; os.makedirs(f"{OUT}/walk", exist_ok=True)
+    metres, fps, W, few = float(argv[2]), int(argv[3]), int(argv[4]), int(argv[5]) if len(argv) > 5 else 6; cy.adaptive_threshold, cy.denoising_quality = 0.1, "BALANCED"; N = int(metres / 1.4 * fps) + 1; os.makedirs(f"{OUT}/walk", exist_ok=True)
     for i in range(N):
         p = f"{OUT}/walk/{i:04d}"
         for o, x0, v in MOVING: o.location.x = x0 + v * i / fps
-        if not os.path.exists(p + ".jpg"): shot(i * 1.4 / fps, W, 24, 180.0, p, False)
+        if not os.path.exists(p + ".jpg"): shot(i * 1.4 / fps, W, few, 180.0, p, False)
         print("FRAME", i + 1, "of", N, flush=True)
