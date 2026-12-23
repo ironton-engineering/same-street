@@ -265,7 +265,7 @@ class Spots:
                 old = None
         eye = float(im.eye if eye is None else eye)
         z, info = solve_depths(z, torch.stack(cams), K, eye, old, room=not sky)                 # every view on one scale
-        dist, more = whole(z, normal, torch.stack(cams), K, head, eye, old, extra=self.wide(pano, pos, head) if sky else (), outside=sky)       # then one distance for every direction
+        dist, more = whole(z, normal, torch.stack(cams), K, head, eye, old, extra=self.wide(pano, pos, head) if sky else (), outside=sky, pano=pano)       # then one distance for every direction
         info.update({k: v for k, v in more.items() if k not in ("foot", "stand")})
         if sky:
             dist, more = hanging(dist, pano, torch.isfinite(more["foot"]))

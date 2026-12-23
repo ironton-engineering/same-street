@@ -171,19 +171,33 @@ def uprights(L: torch.Tensor, gx: torch.Tensor, gy: torch.Tensor, lat: torch.Ten
     return torch.where(torch.isfinite(L), out, torch.nan), found, feet
 
 
-def clouds(L: torch.Tensor, sky: torch.Tensor, say: torch.Tensor, lat: torch.Tensor) -> torch.Tensor:
+def likeness(pic, sky, solid):
+    """How much every pixel of a picture (h w 3, 0 to 1) has the colours of this picture's own sky rather than of what stands in it: log odds, None where there is no sky to compare with."""
+    import numpy as np
+    from scipy.ndimage import uniform_filter
+    if sky.sum() < 500 or solid.sum() < 500:
+        return None
+    b = (np.clip(pic, 0, 0.999) * 16).astype(int)
+    b = b[..., 0] * 256 + b[..., 1] * 16 + b[..., 2]
+    hist = lambda k: (np.bincount(b[k], minlength=4096) + 0.5) / (k.sum() + 2048)
+    return uniform_filter((np.log(hist(sky)) - np.log(hist(solid)))[b], 7, mode=("nearest", "wrap"))
+
+
+def clouds(L: torch.Tensor, sky: torch.Tensor, say: torch.Tensor, lat: torch.Tensor, pano: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor]:
     """Looking up at big clouds the depth model often takes the sky for a ceiling a few metres away, which would then hang in the street as a white sheet.
-    It hardly ever makes the opposite mistake, and its ceilings are never in the same place twice. So what one view in four calls sky is sky, and so is
-    what the views put at very different distances; thin edges, where views always differ a little, are left alone."""
+    Its ceilings are never in the same place twice, so doubtful is what one view in four calls sky, and what the views put at very different distances;
+    thin edges, where views always differ a little, are left alone. But the views also differ over the upper floors of a house close by and the
+    underside of a bridge: doubt is sky only where the painting has the colours of its own sky, and runs into the sky.
+    -> sky, and what is solid but was not measured well (see `raised`)."""
     from scipy.ndimage import label
     import numpy as np
     q = lambda t: t[..., ::4, ::4]
     n_sky, n, m, sq = q(say)
-    high = (q(lat[:, None].expand_as(L)) > math.radians(8))
+    up = q(lat[:, None].expand_as(L))
     spread = (sq / n.clamp(min=1) - (m / n.clamp(min=1)) ** 2).clamp(min=0).sqrt()
-    doubt = high & ((n_sky / (n_sky + n).clamp(min=1) > 0.24) | ((n >= 2) & (spread > 0.35)))
+    unsure = (n_sky / (n_sky + n).clamp(min=1) > 0.24) | ((n >= 2) & (spread > 0.35))
     grow = lambda t, r: F.max_pool2d(F.pad(t[None, None].float(), (r, r, 0, 0), mode="circular"), 2 * r + 1, 1, (r, 0))[0, 0] > 0.5
-    doubt = grow(~grow(~doubt, 3), 3) | (n_sky > n)
+    doubt = grow(~grow(~((up > math.radians(8)) & unsure), 3), 3) | (n_sky > n)
     # what is left hanging in the air without touching anything lower, and small, goes too
     solid = (torch.isfinite(q(L)) & ~q(sky) & ~doubt).cpu().numpy()
     lab, k = label(solid)
@@ -191,25 +205,89 @@ def clouds(L: torch.Tensor, sky: torch.Tensor, say: torch.Tensor, lat: torch.Ten
         low = np.full(k + 1, 9.0); np.minimum.at(low, lab.ravel(), np.repeat(lat[::4].cpu().numpy(), lab.shape[1]))
         gone = (low > math.radians(12)) & (np.bincount(lab.ravel(), minlength=k + 1) < 1500); gone[0] = False
         doubt |= torch.from_numpy(gone[lab]).to(L.device)
-    return sky | (doubt.repeat_interleave(4, 0).repeat_interleave(4, 1) & (lat > math.radians(4))[:, None])
+    walls = torch.zeros_like(doubt)
+    if pano is not None:
+        pic = F.interpolate(pano.permute(2, 0, 1)[None].float(), size=tuple(doubt.shape), mode="area")[0].permute(1, 2, 0).cpu().numpy()
+        sure = ((n_sky > 0) & (n == 0)).cpu().numpy()
+        like = likeness(pic, sure & (up > math.radians(3)).cpu().numpy(), ((n > 0) & (n_sky == 0) & ~unsure & (up > math.radians(3)) & (up < math.radians(25))).cpu().numpy())
+        asked = (doubt | q(sky)) & (up > math.radians(4))
+        if like is None:                                                    # no sky in sight, or nothing but sky: the count of the views decides
+            walls = asked & (n > n_sky)
+        else:
+            blue = (torch.from_numpy(like).to(L.device) > 0.3) & asked
+            lab, k = label((blue | torch.from_numpy(sure).to(L.device)).cpu().numpy(), np.ones((3, 3)))
+            runs = np.bincount(lab.ravel(), sure.ravel(), minlength=k + 1) > 60; runs[0] = False          # a window that mirrors the sky does not run into it
+            walls = asked & ~torch.from_numpy(runs[lab]).to(L.device)
+        walls = grow(~grow(~walls, 4), 4) & asked                           # palm leaves and wires against the sky stay with it
+    full = lambda t: t.repeat_interleave(4, 0).repeat_interleave(4, 1)
+    walls = full(walls)
+    return (sky | (full(doubt) & (lat > math.radians(4))[:, None])) & ~walls, walls
+
+
+def raised(dist: torch.Tensor, walls: torch.Tensor, own: torch.Tensor, lat: torch.Tensor) -> torch.Tensor:
+    """Upper floors nobody measured well stand on what is under them: every column of such a patch is as far away over the ground as the wall right below it.
+    Only what its own view (own, metres) puts further away than that, a tower behind the shops, stays there: the mistake is always a ceiling that is too near."""
+    import numpy as np
+    from scipy.ndimage import gaussian_filter1d, label, percentile_filter
+    q = lambda t: t[2::4, 2::4].cpu().numpy()
+    fill, c = q(walls), np.cos(q(lat[:, None].expand_as(dist)))
+    if not fill.any():
+        return dist
+    rho = q(dist) * c; rho[~np.isfinite(rho) | fill] = np.nan
+    n, w = fill.shape
+    turn = int(fill.sum(0).argmin())
+    fill, rho = np.roll(fill, -turn, 1), np.roll(rho, -turn, 1)
+    lab, k = label(fill, np.ones((3, 3)))
+    out = np.full(fill.shape, np.nan, np.float32)
+    for i in range(1, k + 1):
+        t = lab == i
+        cols = np.flatnonzero(t.any(0))
+        foot = n - 1 - np.argmax(t[::-1, cols], 0)
+        for reach in (6, 40):                                               # 1.5 degrees below it, or else 10
+            r = np.full(len(cols), np.nan)
+            for j, (x, y) in enumerate(zip(cols, foot)):
+                v = rho[y + 1:y + 1 + reach, x]; v = v[np.isfinite(v)]
+                if len(v) >= 3:
+                    r[j] = np.median(v[:6])
+            if np.isfinite(r).sum() >= max(2, 0.03 * len(cols)):
+                break
+        good = np.isfinite(r)
+        if not good.any():
+            continue
+        r = np.interp(cols, cols[good], r[good])
+        wall = gaussian_filter1d(percentile_filter(r, 70, size=min(25, len(r)), mode="nearest"), 3, mode="nearest")       # a lamp or a leaf before the wall is not the wall
+        r = np.where(np.abs(np.log(r / wall)) < 0.12, r, wall)
+        line = np.zeros(w); line[cols] = r
+        out = np.where(t, line[None], out)
+    out = torch.from_numpy(np.roll(out, turn, 1)).to(dist)
+    out = out.repeat_interleave(4, 0).repeat_interleave(4, 1) / torch.cos(lat)[:, None]
+    out = torch.where(torch.isfinite(own) & (own > 1.3 * out), own, out)
+    return torch.where(walls, torch.where(torch.isfinite(out), out, torch.inf), dist)
 
 
 @torch.no_grad()
 def whole(z: torch.Tensor, normal: torch.Tensor, cams: torch.Tensor, K: torch.Tensor, yaw0: float, eye: float, old: torch.Tensor | None = None,
-          h: int = H, w: int = W, tall: float = TALL, iters: int = 1200, turns: int = 4, extra=(), outside: bool = True) -> tuple[torch.Tensor, dict]:
+          h: int = H, w: int = W, tall: float = TALL, iters: int = 1200, turns: int = 4, extra=(), outside: bool = True, pano: torch.Tensor | None = None) -> tuple[torch.Tensor, dict]:
     """z N H W: depth of each view, camera-z metres, inf = sky, already roughly on one scale (station.solve_depths). normal N H W 3 in camera axes.
     old N H W: what earlier spots say these views should measure, nan elsewhere.
     extra: (depth, camera, lens) of more views that only help to tell sky from things. outside: False where there is no sky at all.
+    pano: the painting itself, 0 to 1, for telling its sky by colour.
     -> metres along each ray of the panorama (inf = sky, nan = no view looked there), and what was found."""
     dev = z.device
     d = directions(h, w, yaw0, tall, dev)
     lat = (h / 2 - torch.arange(h, device=dev) - 0.5) / h * math.radians(tall)
     L0, up, sky, gx, gy, seen, lo, say = _best_links(z, normal, cams, K, d, old, extra)
+    high = torch.zeros_like(sky)
     if outside:
-        sky = clouds(L0, sky, say, lat)
+        sky, high = clouds(L0, sky, say, lat, pano)
     L0 = torch.where(sky, torch.nan, L0)
-    del d
+    del d, say
     down = lambda t: torch.cat([t[1:], t[-1:]])
+    # what stands on a thin foot stands upright: all of it as far away over the ground as its foot
+    foot, stand, feet = uprights(L0, torch.nan_to_num(gx), torch.nan_to_num(gy), lat, up > 0.8, eye)
+    tree = torch.isfinite(foot)
+    high &= ~tree
+    own, L0 = torch.where(high, torch.exp(L0), torch.nan), torch.where(high, torch.nan, L0)
     on = torch.isfinite(L0)
     wall, ground = up < 0.25, (up > 0.95) & (lat < -0.02)[:, None]
     c, s = torch.log(torch.cos(lat)), torch.log(torch.sin(-lat).clamp(min=1e-4))
@@ -235,9 +313,6 @@ def whole(z: torch.Tensor, normal: torch.Tensor, cams: torch.Tensor, K: torch.Te
     near = on & ground & ((L0 - floor).abs() < 0.04) & (floor < math.log(15.0))
     want, hold = torch.where(near, floor, want), torch.where(near, 1e-2, hold)
 
-    # what stands on a thin foot stands upright: all of it as far away over the ground as its foot
-    foot, stand, feet = uprights(torch.where(on, L0, torch.nan), gx, gy, lat, up > 0.8, eye)
-    tree = torch.isfinite(foot)
     want, hold = torch.where(tree, torch.log(torch.nan_to_num(foot, nan=1.0)) - c[:, None], want), torch.where(tree, 0.02, hold)
     ties = [(k, t * ~(tree[:-k] | tree[k:]), flat) for k, t, flat in ties]
     wx = wx * (tree == torch.roll(tree, -1, 1))                             # and what is behind it stays where it is
@@ -279,10 +354,12 @@ def whole(z: torch.Tensor, normal: torch.Tensor, cams: torch.Tensor, K: torch.Te
             p, rz = y + (new / rz).float() * p, new
     before, after = lean(torch.where(on, L0, torch.nan), wall & on, lat), lean(torch.where(on, x, torch.nan), wall & on, lat)
     out = torch.where(sky, torch.inf, torch.where(on & seen, torch.exp(x), torch.nan))
+    if bool(high.any()):
+        out = raised(out, high, own, lat)
     moved = (x - L0)[on].abs()
     moved = moved[:: max(1, moved.numel() // 500000)]
     return out, {"lean_was": before[0], "lean_was_p90": before[1], "lean": after[0], "lean_p90": after[1], "moved_p90": float(torch.quantile(moved, 0.9)) * 100,
-                 "left": (float(rz) / first) ** 0.5 if first else 0.0, "uprights": len(stand), "feet": feet, "stand": stand, "foot": foot}
+                 "left": (float(rz) / first) ** 0.5 if first else 0.0, "uprights": len(stand), "feet": feet, "stand": stand, "foot": foot, "raised": 100 * float(high.float().mean())}
 
 
 def footings(dist: torch.Tensor, eye: float, tall: float = TALL) -> tuple[torch.Tensor, dict]:
@@ -348,20 +425,16 @@ def hanging(dist: torch.Tensor, pano: torch.Tensor, stems: torch.Tensor, tall: f
     Patches that have the colours of this picture's own sky become sky. A loose thing gets the distance of what stands right under it, and
     the stem between the two is closed; with nothing under it, it goes to the sky, where it at least stays in its place."""
     import numpy as np
-    from scipy.ndimage import binary_dilation, find_objects, label, uniform_filter
+    from scipy.ndimage import binary_dilation, find_objects, label
     h, w = dist.shape
     d = dist[2::4, 2::4].cpu().numpy().astype(np.float32)
     n, m = d.shape
     pic = F.interpolate(pano.permute(2, 0, 1)[None].float(), size=(n, m), mode="area")[0].permute(1, 2, 0).cpu().numpy()
     lat = np.degrees((0.5 - (np.arange(n) + 0.5) / n) * math.radians(tall))[:, None] * np.ones((1, m))
     inf, on = np.isinf(d), np.isfinite(d)
-    b = (np.clip(pic, 0, 0.999) * 16).astype(int)
-    b = b[..., 0] * 256 + b[..., 1] * 16 + b[..., 2]
-    hist = lambda k: (np.bincount(b[k], minlength=4096) + 0.5) / (k.sum() + 2048)
     out, new = d.copy(), {"sheets": 0.0, "joined": 0, "dropped": 0}
-    if inf.sum() > 500 and (on & (lat > 3) & (lat < 25)).sum() > 500:
-        like = np.log(hist(inf)) - np.log(hist(on & (lat > 3) & (lat < 25)))
-        like = uniform_filter(like[b], 7, mode=("nearest", "wrap"))
+    like = likeness(pic, inf, on & (lat > 3) & (lat < 25))
+    if like is not None:
         sheet = on & (lat > 18) & (like > 0.7)
         lab, k = label(sheet)
         big = np.bincount(lab.ravel(), minlength=k + 1) > 150; big[0] = False
