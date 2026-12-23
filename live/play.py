@@ -129,7 +129,7 @@ class Spot:
     def step(self, poses, ahead, t, where, zone, inside):
         m, at = len(poses), list(enumerate(poses + ahead)); first = R.at == 0
         if MODE == "draw": return R.draw(self.see(at[0:m:4] if first else at[3:m:4], t, where, 480, 832)[0], self.see(at[:1], t, where)[0][0] if first else None), {}
-        pic, who = self.see(at, t, where); return R.chunk(pic[:m], pic[m:], masks=[(who[:m], .83333)] if self.folk else None), {}
+        pic, who = self.see(at, t, where); return R.chunk(pic[:m], pic[m:], masks=[(who[:m] > 0, .83333)] if self.folk else None), {}
 
     def rest(self, spare): return False
 
@@ -159,7 +159,7 @@ class Street:
         def look(rgb, depth, p):
             c = self.rec.hint._t(p); rays = pixel_rays(self.rec.K, *depth.shape) @ c[:3, :3].T
             gap = torch.stack([d.gap(c[:3, 3], rays)[3] for d in doors]).any(0); pic, who = over(rgb, depth, p)
-            return torch.where(gap[..., None], pic, rgb), who & gap
+            return torch.where(gap[..., None], pic, rgb), who * gap
         return look
 
     def doors(self, poses, swing):

@@ -12,10 +12,11 @@ import torch.nn.functional as F
 from live.ground import Ground
 from neural.memory import pixel_rays
 
+ROUGH, PAINTED = .8333, .42      # noise levels the video model starts a rough figure from, and a car that is a picture already
 SKIN = [(.86, .66, .53), (.55, .37, .26), (.74, .53, .40), (.36, .24, .18), (.92, .74, .62)]
 HAIR = [(.10, .07, .05), (.32, .20, .11), (.62, .47, .27), (.05, .05, .05), (.45, .44, .43)]
-TOPS = [(.76, .76, .74), (.15, .30, .52), (.72, .36, .30), (.20, .22, .25), (.30, .44, .38), (.74, .60, .30), (.55, .17, .21)]     # nothing pale: on a sunlit road it turns into a ghost
-LEGS = [(.20, .26, .40), (.52, .45, .34), (.12, .12, .14), (.30, .36, .45), (.42, .36, .28)]
+TOPS = [(.76, .76, .74), (.15, .30, .52), (.68, .18, .16), (.20, .22, .25), (.30, .44, .38), (.16, .42, .50), (.55, .17, .21)]     # nothing pale: on a sunlit road it turns into a ghost. Nothing like skin either
+LEGS = [(.20, .26, .40), (.40, .43, .46), (.12, .12, .14), (.30, .36, .45), (.42, .36, .28)]
 
 
 def _capsule(n=14, m=5):
@@ -61,8 +62,8 @@ class Walker:
         d = -d if back else d
         if eye is not None:                                           # nobody walks into the player's face
             away = p - np.asarray(eye[:2]); r = max(float(np.hypot(*away)), 1e-3)
-            if r < 3.0:
-                p = p + (away / r if r > .05 else np.array([d[1], -d[0]])) * (3.0 - r) ** 2 / 4.5
+            if r < 5.0:                                               # never closer than 2.5 m: from nearer one sees a rough body, not a person
+                p = p + (away / r if r > .05 else np.array([d[1], -d[0]])) * (5.0 - r) ** 2 / 10
         fwd, side, up = np.array([*d, 0]), np.array([d[1], -d[0], 0]), np.array([0, 0, 1.0])
         w = 2 * np.pi * (t * self.speed + self.offset) / 1.42        # one full stride is about 1.42 m
         h = self.size
@@ -177,7 +178,7 @@ class Actors:
         self.sun, self.slide = s / s.norm(), s / s[2]
 
     def _mesh(self, t, eye=None):
-        """Points, normals, colours and triangles of everyone in the street at time t, or None."""
+        """Points, normals, colours, triangles and noise levels of everyone in the street at time t, or None."""
         out = []
         for c in self.cars:
             at = c.place(t)
@@ -188,17 +189,17 @@ class Actors:
                 d = np.asarray(eye[:2]) - at[0] if eye is not None else -c.u
                 c.side, (v, col, tri) = self.shapes[c.seed % len(self.shapes)].seen(float(np.degrees(np.arctan2(d[1] * c.u[0] - d[0] * c.u[1], -d @ c.u))), c.side)
                 lit = (1 - .42) / (.62 + .12 * float(self.sun[2]))      # the slope at which `over` leaves a colour as it is
-                out.append((v @ u + v.new_tensor([*at[0], 0.0]), (self.sun * lit).expand_as(v), col, tri))
+                out.append((v @ u + v.new_tensor([*at[0], 0.0]), (self.sun * lit).expand_as(v), col, tri, v.new_full((len(v), 1), PAINTED)))
                 continue
             v, n, kind, tri = self.car
             look = torch.tensor(np.array([c.paint, (.10, .13, .15), (.05, .05, .05), (.65, .05, .04), (.95, .95, .90), (.6, .6, .62)]), device=self.dev, dtype=torch.float32)
-            out.append((v @ u + v.new_tensor([*at[0], 0.0]), n @ u, look[kind], tri))
+            out.append((v @ u + v.new_tensor([*at[0], 0.0]), n @ u, look[kind], tri, v.new_full((len(v), 1), ROUGH)))
         if self.w:
-            out.append(self._people(t, eye))
+            p = self._people(t, eye); out.append((*p, p[0].new_full((len(p[0]), 1), ROUGH)))
         if not out:
             return None
         at = np.cumsum([0] + [len(o[0]) for o in out])
-        return (*(torch.cat([o[k] for o in out]) for k in range(3)), torch.cat([o[3] + int(a) for o, a in zip(out, at)]))
+        return (*(torch.cat([o[k] for o in out]) for k in range(3)), torch.cat([o[3] + int(a) for o, a in zip(out, at)]), torch.cat([o[4] for o in out]))
 
     def _people(self, t, eye=None):
         parts = [p for w in self.w for p in w.pose(t, eye)]
@@ -223,27 +224,31 @@ class Actors:
 
     @torch.no_grad()
     def over(self, rgb, depth, c2w, K, t: float, shadows: bool = False):
-        """Memory picture (f32 H W 3) and its depth -> the picture with people and their shadows, and a mask of the people.
-        shadows: the mask covers their shadows too, for a picture that will be stored."""
+        """Memory picture (f32 H W 3) and its depth -> the picture with people and their shadows, and how much noise every pixel of theirs needs:
+        a rough figure becomes a person only from a high level, a painted car keeps its shape from a low one. 0 where nobody is.
+        shadows: their shadows count too, for a picture that will be stored."""
         h, w = depth.shape
         c2w, K = (torch.as_tensor(m, device=self.dev, dtype=torch.float32) for m in (c2w, K))
         w2c = torch.linalg.inv(c2w)
         every = self._mesh(t, c2w[:3, 3].cpu().numpy())
         if every is None:
-            return rgb, torch.zeros(h, w, dtype=torch.bool, device=self.dev)
-        v, n, col, tri = every
+            return rgb, torch.zeros(h, w, device=self.dev)
+        v, n, col, tri, wish = every
         far = torch.nan_to_num(depth, nan=1e4, posinf=1e4)
         flat = v - v[:, 2:] * self.slide
         flat = torch.cat([flat[:, :2], torch.full_like(v[:, 2:], .01)], -1)
-        s, hit = self._draw(flat, v[:, :0], tri, w2c, K, h, w)
+        s, hit = self._draw(flat, wish, tri, w2c, K, h, w)
+        cast = (s[..., 0] / s[..., 2].clamp(min=1e-3)).clamp(0, ROUGH)
         height = (c2w[:3, 3] + far[..., None] * (pixel_rays(K, h, w) @ c2w[:3, :3].T))[..., 2]
-        on_ground = hit & (height.abs() < .35) & (s[..., 0] < far * 1.1 + .3)
+        on_ground = hit & (height.abs() < .35) & (s[..., 1] < far * 1.1 + .3)
         dark = F.avg_pool2d(on_ground[None, None].float(), 5, 1, 2)[0, 0, ..., None]
         rgb = rgb * (1 - .55 * dark)
         light = (.42 + .62 * (n @ self.sun).clamp(min=0) + .12 * n[:, 2:3].squeeze(-1)).clamp(0, 1.1)[:, None]
-        o, hit = self._draw(v, col * light, tri, w2c, K, h, w)
-        m = (o[..., 4] * (o[..., 3] / o[..., 4].clamp(min=1e-3) < far + .25)).clamp(0, 1)[..., None]
-        return rgb * (1 - m) + (o[..., :3] / o[..., 4:].clamp(min=1e-3)).clamp(0, 1) * m, (m[..., 0] > .3) | (dark[..., 0] > .1 if shadows else False)
+        o, hit = self._draw(v, torch.cat([col * light, wish], -1), tri, w2c, K, h, w)
+        one = o[..., 5:].clamp(min=1e-3)
+        m = (o[..., 5] * (o[..., 4] / one[..., 0] < far + .25)).clamp(0, 1)[..., None]
+        who = torch.where(m[..., 0] > .3, (o[..., 3] / one[..., 0]).clamp(0, ROUGH), torch.where(dark[..., 0] > .1, cast, 0.0) if shadows else 0.0)
+        return rgb * (1 - m) + (o[..., :3] / one).clamp(0, 1) * m, who
 
 
 class Street(Actors):

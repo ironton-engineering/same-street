@@ -51,15 +51,16 @@ def cut_out(pic: torch.Tensor, lift: dict, side: int):
     up = torch.linalg.svd(q[in_] - c)[2][2]
     up = -up if up[1] > 0 else up
     height = (p - c) @ up
-    m = ok & (height > 0.007 * far) & (z < 4 * z[h // 2, w // 2 - 40: w // 2 + 40].median())
-    # One piece, the one in the middle.
+    # One piece, the one in the middle. Its tyres touch the ground, so as little of them as possible is cut off with it.
     import cv2
-    _, lab, st, _ = cv2.connectedComponentsWithStats(cv2.morphologyEx(m.cpu().numpy().astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)))
-    mid = np.bincount(lab[h // 3: 2 * h // 3, w // 3: 2 * w // 3].ravel(), minlength=len(st)); mid[0] = 0
-    if mid.max() < 2000:
-        return None
-    x0, y0, bw, bh, _ = st[mid.argmax()]
-    if x0 < 3 or y0 < 3 or x0 + bw > w - 3:                             # cut off
+    for foot in (0.007, 0.012, 0.02):
+        m = ok & (height > foot * far) & (z < 4 * z[h // 2, w // 2 - 40: w // 2 + 40].median())
+        _, lab, st, _ = cv2.connectedComponentsWithStats(cv2.morphologyEx(m.cpu().numpy().astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)))
+        mid = np.bincount(lab[h // 3: 2 * h // 3, w // 3: 2 * w // 3].ravel(), minlength=len(st)); mid[0] = 0
+        x0, y0, bw, bh, _ = st[mid.argmax()]
+        if mid.max() > 2000 and x0 > 2 and y0 > 2 and x0 + bw < w - 2 and bw < 0.8 * w:
+            break
+    else:                                                               # none, or cut off
         return None
     m = torch.as_tensor(lab == mid.argmax(), device=z.device)
     m = -F.max_pool2d(-m[None, None].float(), 3, 1, 1)[0, 0] > 0.5      # its rim belongs half to the background
@@ -86,7 +87,7 @@ def cut_out(pic: torch.Tensor, lift: dict, side: int):
     long, wide = 4.3, 1.8
     dx = -long / 2 - lo[0] if side < 90 else long / 2 - hi[0] if side > 90 else -(lo[0] + hi[0]) / 2
     dy = wide / 2 - hi[1] if 0 < side < 180 else -(lo[1] + hi[1]) / 2
-    v = v + torch.stack([dx, dy, v.new_tensor(-0.007 * float(far) * size)])
+    v = v + torch.stack([dx, dy, v.new_tensor(-foot * float(far) * size)])
     # Every second pixel becomes a corner of the mesh; no triangle bridges two things at different distances.
     v, col, m, z = v[::2, ::2], pic[::2, ::2].float() / 255, m[::2, ::2], z[::2, ::2]
     idx = torch.arange(m.numel(), device=m.device).view(m.shape)

@@ -73,6 +73,40 @@ class Painted(Paged):
             self._warm(self.frames[i])
         return use
 
+    MEET = 3.0          # metres: how much further the next place may be for its light and colour to count
+
+    def _by_spot(self, c2w, K, h, w, state, allow_sky, zones, most: int = 3):
+        """Two paintings are never quite equally bright. What the second place fills in takes on the light and colour of the first, and halfway
+        between them, where they change over, both have leaned towards each other. Only broadly: their details would not lie on top of each other."""
+        out = super()._by_spot(c2w, K, h, w, state, allow_sky, zones, most)
+        at = {}
+        for f in self.frames:
+            if f.spot is not None and (zones is None or f.zone is None or f.zone in zones):
+                at.setdefault(f.spot, f.c2w[:3, 3])
+        far = sorted((float((p - c2w[:3, 3]).norm()), s) for s, p in at.items())[:2]
+        if len(far) < 2:
+            return out
+        x = max(0.0, 1 - (far[1][0] - far[0][0]) / self.MEET)
+        lean, second = 0.5 * x * x * (3 - 2 * x), torch.tensor([f.spot == far[1][1] for f in self.frames], device=self.device)[out["src"].long().clamp(min=0)] & (out["src"] >= 0)
+        if lean == 0 and not bool(second.any()):
+            return out
+        k, pair = K.clone(), []
+        k[:2] /= 8
+        try:
+            for _, s in far:
+                self._only = s
+                pair.append(self.render(c2w, k, h // 8, w // 8, state, 10, False, zones))
+        finally:
+            self._only = None
+        a, b = pair
+        both = (a["known"] & b["known"] & ((a["depth"] - b["depth"]).abs() < 0.1 * a["depth"]))[None, None].float()
+        soft = lambda t: torch.nn.functional.avg_pool2d(torch.nn.functional.avg_pool2d(t, 25, 1, 12), 25, 1, 12)
+        off = soft((b["rgb"] - a["rgb"]).permute(2, 0, 1)[None] * both) / (soft(both) + 0.05)        # fades out where they show different things
+        off = torch.nn.functional.interpolate(off.clamp(-0.25, 0.25), (h, w), mode="bilinear", align_corners=False)[0].permute(1, 2, 0)
+        ground = out["known"] & torch.isfinite(out["depth"])
+        out["rgb"] = torch.where(ground[..., None], (out["rgb"] + torch.where(second[..., None], lean - 1, lean) * off).clamp(0, 1), out["rgb"])
+        return out
+
     def seen_empty(self, pts, slack: float = 0.08, zones=None):
         with self.lock:
             for f in self.frames:
@@ -512,6 +546,14 @@ SURE = 0.4                  # and for one that is recalled
 PEOPLE = 0.8333             # and for people drawn into a recalled place
 
 
+def by_patch(who: torch.Tensor, wider: int = 0) -> torch.Tensor:
+    """n H W noise levels of figures, 0 where nobody is -> n H/32 W/32: the highest level in every patch a figure covers a tenth of, else 0."""
+    x = who[:, None]
+    if wider:
+        x = torch.nn.functional.max_pool2d(x, 2 * wider + 1, 1, wider)
+    return torch.where(torch.nn.functional.avg_pool2d((x > 0).float(), 32) > 0.1, torch.nn.functional.max_pool2d(x, 32), 0.0)[:, 0]
+
+
 class Walker:
     """The live loop: a place shown before is recalled, anything else is drawn from noise and remembered.
 
@@ -567,7 +609,8 @@ class Walker:
             pic = self.air(g["rgb"], g["depth"], p) if self.air and allow_sky else g["rgb"]
             pic = over(pic, g["depth"], p) if over else pic
             if isinstance(pic, tuple):
-                pic, folk[k] = pic
+                pic, who = pic
+                folk[k] = who.float() * PEOPLE if who.dtype == torch.bool else who       # the noise level each figure needs, 0 where nobody is
             return pic
         # Known, but a door stands differently now or is moving: all of it is recalled except the doorway.
         moved = 100 <= far <= 100 + self.near or far <= self.near and any(d.turn for d in self.rec.doors)
@@ -594,10 +637,9 @@ class Walker:
                 t = torch.cat([t[:1], t[1:].unflatten(0, (-1, 4)).amin(1)]) if first else t.unflatten(0, (-1, 4)).amin(1)
                 level = torch.where(t > 0.7, level.clamp(max=SURE), torch.where(t > 0.4, level.clamp(max=0.625), level))
             if folk:                                                    # figures become people only from a high noise level
-                m = torch.stack([folk[k] for k in range(len(at))])[: n if first else 5].float()
-                m = torch.nn.functional.avg_pool2d(m[:, None], 32)[:, 0] > 0.1
-                m = torch.cat([m[:1], m[1:].unflatten(0, (-1, 4)).any(1)]) if first else torch.stack([m[:1].any(0), m[1:5].any(0)])
-                level = torch.where(m, PEOPLE, level)
+                m = by_patch(torch.stack([folk[k] for k in range(len(at))])[: n if first else 5])
+                m = torch.cat([m[:1], m[1:].unflatten(0, (-1, 4)).amax(1)]) if first else torch.stack([m[0], m[1:5].amax(0)])
+                level = torch.where(m > 0, m, level)
             f = R.tae.decode(R.step(z, c, level))
             if not moved:
                 return f, {"recalled": True, "far": far, "passes": 1, "kept": 0}
@@ -626,8 +668,8 @@ class Walker:
             t = torch.cat([t[:1], t[1:].unflatten(0, (-1, 4)).amin(1)]) if first else torch.stack([t[0], t[1:].amin(0)])
             level = torch.where(t > 0.7, self.hold, torch.where(t > 0.4, 0.625, 1.0))
             if folk:
-                m = [torch.stack([folk[k] for k in ks if k in folk]).any(0) for ks in ([range(1), range(1, 5)] if first else [range(3, 4), range(4, 8)])]
-                level = torch.where(torch.nn.functional.avg_pool2d(torch.stack([_dilate(x, 12) for x in m])[:, None].float(), 32)[:, 0] > 0.1, PEOPLE, level)
+                m = by_patch(torch.stack([torch.stack([folk[k] for k in ks if k in folk]).amax(0) for ks in ([range(1), range(1, 5)] if first else [range(3, 4), range(4, 8)])]), 12)
+                level = torch.where(m > 0, m, level)
             z = R.step(z, R.control(look, 1), level)
             f, held = R.tae.decode(z), float((level < 1).float().mean())
             R.learn(z, f)
@@ -667,7 +709,7 @@ class Walker:
         for g, pic, folk in shown:
             rgb, known = g["paint"]
             sky = torch.isinf(g["depth"])
-            m = (known | sky) & ~folk if folk is not None else known | sky
+            m = (known | sky) & (folk == 0) if folk is not None else known | sky
             m = m.float()[None]
             k = small(m)
             want.append(small(torch.where(sky[..., None], pic, rgb).permute(2, 0, 1) * m) / k.clamp(min=1e-3)); w.append(k * (k > 0.5))
@@ -680,7 +722,7 @@ class Walker:
         for k, g in pairs:
             if any(d.turn and d.turned(poses[k]) not in (0.0, 1.0) for d in self.rec.doors) or self.rec.side(poses[k], zones, allow_sky)[0] is not zones:
                 continue
-            own = ~_dilate(folk[k], 16) if k in folk else None          # the model draws people a little wider than the figure
+            own = ~_dilate(folk[k] > 0, 16) if k in folk else None          # the model draws people a little wider than the figure
             self.wait.append(dict(rgb=f[k].clone(), c2w=np.array(poses[k], dtype=np.float32), g=g, state=dict(state or {}), zone=zone, own=own, zones=zones, indoors=not allow_sky))
 
     def settle(self, most: int = 99) -> int:
