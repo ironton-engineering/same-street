@@ -263,12 +263,13 @@ class Recall:
 
     faint = False       # True: a painted surface near the eye, or in a room, keeps its layout even where it is too blurred to be held to, and an open glass door is seen through
     spare = False       # True: where the painted pictures show a new place whole, the walked ones aren't looked at
+    home = 0.0          # metres round a painted place in which its painted pictures go over the walked ones on every visit. Each walked one has drifted a little
 
     def __init__(self, hint: Memory, lifter, K, eye: float = 1.65, every: float = 0.3, nearest: int = 3):
         self.hint, self.lifter, self.K = hint, lifter, hint._t(K)
         self.film = Film(hint.device, nearest)
         self.eye, self.every, self.refused = eye, every, 0
-        self.doors, self._leaves, self._rounds = [], {}, {}
+        self.doors, self._leaves, self._rounds, self._spots = [], {}, {}, None
         self.sure = 0.35            # how sharply a painted picture must show something to be held to it
         self.sky_hold = 0.0         # how firmly a new place keeps to the shared sky: 0 lets the model make up its own clouds
         self.fov = float(2 * torch.rad2deg(torch.atan(self.K[0, 2] / self.K[0, 0])))
@@ -462,12 +463,14 @@ class Recall:
         return b
 
     @torch.no_grad()
-    def guide(self, c2w, h=704, w=1280, state=None, allow_sky=True, zones=None, film=True, quick=False, hold=False) -> dict:
+    def guide(self, c2w, h=704, w=1280, state=None, allow_sky=True, zones=None, film=True, quick=False, hold=False, again=False) -> dict:
         """rgb with holes filled, `seen` = how well finished frames cover each pixel (0 never, 1 as sharp as the screen), depth.
         film=False: only the hint, for a place being drawn for the first time, so the model never copies its own slips. quick=True: finished frames only, no hint.
         hold=True, for a place being drawn for the first time: what the painted station shows sharply goes over the film, because
-        the film there is only what the model made up a moment ago. `hold` in the result says how sharply (0 where it doesn't)."""
+        the film there is only what the model made up a moment ago. `hold` in the result says how sharply (0 where it doesn't).
+        again=True, for a place that was drawn before, right at a painted one: what is painted sharply goes over the film as on the first visit."""
         zones, allow_sky, doors = self.side(c2w, zones, allow_sky)
+        hold = hold or again
         b = self.painted(c2w, h, w, state, allow_sky, zones, doors) if hold and self.spare else None
         if b is not None and float(self._sure(b).float().mean()) > 0.99:
             film, a = False, {"rgb": b["rgb"], "depth": b["depth"], "known": b["known"], "sharp": b["sharp"]}      # what it shows is laid over these below; none of it counts as walked
@@ -502,16 +505,27 @@ class Recall:
                 known = known | up
         seen = torch.where(a["known"], a["sharp"], 0.0)
         if hold:
-            over = self._sure(b) | self._close(b, allow_sky) & (b["src"] != -2) if self.faint and "src" in b else self._sure(b)
+            over = self._sure(b, 0.6) if again else self._sure(b) | self._close(b, allow_sky) & (b["src"] != -2) if self.faint and "src" in b else self._sure(b)
             rgb, depth = torch.where(over[..., None], b["rgb"], rgb), torch.where(over, b["depth"], depth)
             seen, known = torch.where(over, b["sharp"], seen), known | over
         rgb = fill_holes(rgb, known, depth).clamp(0, 1)
         if moved is not None and not hold:
             sure = self._sure(b) & ~(a["known"]) & moved if b is not None else torch.zeros_like(known)
             return {"rgb": rgb, "seen": seen, "depth": depth, "known": known, "hold": torch.where(sure, b["sharp"], 0.0) if b is not None else torch.zeros_like(seen)}
-        if hold:
+        if hold and not again:
             return {"rgb": rgb, "seen": seen, "depth": depth, "known": known, "hold": self._held(b, self._sure(b), allow_sky), "paint": (b["rgb"], b["known"])}
-        return {"rgb": rgb, "seen": torch.where(a["known"], a["sharp"], 0.0), "depth": depth, "known": known}
+        return {"rgb": rgb, "seen": seen, "depth": depth, "known": known}
+
+    def at_home(self, c2w, zones=None) -> bool:
+        """Does this pose stand right at a painted place?"""
+        if not self.home:
+            return False
+        if self._spots is None or self._spots[0] != len(self.hint.frames):
+            at = {(f.spot, f.zone): f.c2w[:3, 3] for f in reversed(self.hint.frames) if f.spot is not None}
+            self._spots = len(self.hint.frames), [z for _, z in at], torch.stack(list(at.values())).cpu().numpy() if at else np.zeros((0, 3))
+        _, zone, p = self._spots
+        near = np.linalg.norm(p - np.asarray(c2w.cpu() if torch.is_tensor(c2w) else c2w, float)[:3, 3], axis=-1) < self.home
+        return any(n and (zones is None or z is None or z in zones) for n, z in zip(near, zone))
 
     def _held(self, b, sure, allow_sky=True) -> torch.Tensor:
         x = torch.where(torch.isinf(b["depth"]), torch.where(b["known"], self.sky_hold, 0.0), torch.where(sure, b["sharp"], 0.0))
@@ -523,8 +537,8 @@ class Recall:
         The pavement in front of the feet comes into view 4 m ahead, so 8 m."""
         return b["known"] & torch.isfinite(b["depth"]) & ((b["depth"] < near) | (not allow_sky))
 
-    def _sure(self, b) -> torch.Tensor:
-        return _dilate(_erode(b["known"] & (b["sharp"] > self.sure), 3), 3) & b["known"]
+    def _sure(self, b, least: float | None = None) -> torch.Tensor:
+        return _dilate(_erode(b["known"] & (b["sharp"] > (self.sure if least is None else least)), 3), 3) & b["known"]
 
     @torch.no_grad()
     def station(self, c2w, h=704, w=1280, state=None, allow_sky=True, zones=None) -> dict:
@@ -731,13 +745,14 @@ class Walker:
         if far <= self.near or moved:
             # The encoder looks 3 frames ahead, so after the first chunk it never uses this chunk's first 3 pictures.
             at = list(poses) + ahead if first else list(poses[3:]) + ahead
-            g = [self.rec.guide(p, quick=not moved, **kw) for p in at]
+            see = lambda p: self.rec.guide(p, quick=not moved, again=not moved and self.rec.at_home(p, self.rec.side(p, zones)[0]), **kw)
+            g = [see(p) for p in at]
             if not moved:
                 self._mend(g, at, kw)
             pics = torch.stack([paint(x, p, k) for k, (x, p) in enumerate(zip(g, at))])
             n = len(poses)
             if not first and self.last is not None:                     # coming from drawn frames: let the encoder catch up
-                lead = torch.stack([paint(self.rec.guide(p, quick=not moved, **kw), p) for p in poses[:3]])
+                lead = torch.stack([paint(see(p), p) for p in poses[:3]])
                 R.tae.follow(self.last, lead)
             self.last = None
             z = R.tae.encode(pics[:n], pics[n:]) if first else R.tae.encode(torch.cat([pics[:3], pics[:5]]), pics[5:])

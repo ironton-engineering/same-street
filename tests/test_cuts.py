@@ -71,4 +71,13 @@ leaf = [[0, 0, 0], [0, 1.0, 0], [0, 1.0, 2.2], [0, 0, 2.2]]
 for glass in (True, False):
     d = Door(dict(key="d", open=True, inside=True, zones=[1], sky=True, leaf=leaf, inner=None, into=[1, 0], glass=glass), hint._t)
     s, v = torch.tensor([.5, .02, .5, .5]), torch.tensor([.5, .5, .01, .99]); assert d.glass == glass and d.pane(s, v).tolist() == [True, False, False, False]
+# Right at a painted place the painted pictures win over the walked ones on every visit, but only where they are sharp.
+hint.frames = [types.SimpleNamespace(spot=4, zone=1, c2w=torch.eye(4))]
+rec._spots, rec.home, at = None, 1.0, lambda x: np.block([[np.eye(3), np.array([[x], [0], [0]])], [np.zeros((1, 3)), np.ones((1, 1))]])
+assert rec.at_home(at(.9)) and rec.at_home(at(.9), [1]) and not rec.at_home(at(1.1)) and not rec.at_home(at(.9), [2])
+half = torch.arange(W)[None].expand(H, W) < W // 2
+walls["sharp"] = torch.where(half, .9, .5); b = rec.guide(np.eye(4), again=True)
+assert abs(float(b["rgb"][:, : W // 2 - 8].mean()) - .4) < 1e-3 and float(b["rgb"][:, W // 2 + 8:].mean()) > .89 and "hold" not in b
+assert abs(float(b["seen"][:, : W // 2 - 8].mean()) - .9) < 1e-3 and float(b["seen"][:, W // 2 + 8:].mean()) == 1.0
+rec.home = 0.0; assert not rec.at_home(at(0))
 print("cuts ok, the shut door stays a door, the glass one is seen through")
