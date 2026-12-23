@@ -1,5 +1,7 @@
 # Same Street
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
 A neural game engine. You walk through a street that nobody modelled: every place was painted by an image model, and a video model draws each frame live while you move. It runs offline on one PC with an RTX 5090.
 
 ![Turning round on Coral Mile: palm trees, umbrellas, a car and the hardware shop](media/new_picture_turn.webp)
@@ -79,3 +81,9 @@ December 23, 2026, version `rc2`, played by a script with keys and mouse and wit
 | `sprint/` | Plan, board and check-in log of the 12-hour sprint |
 
 The model weights (91 GB) and the finished streets are not included, so the game does not start from this repository alone.
+
+## License
+
+[MIT + NO CLAUDE (MITNC-1.0)](LICENSE), from [the-shop/mitnc](https://github.com/the-shop/mitnc): MIT-style terms for everyone except Anthropic, PBC and its affiliates. This makes the code source-available, not open source.
+
+The models the game uses are not part of this repository and keep their own licenses.
