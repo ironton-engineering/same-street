@@ -1,6 +1,6 @@
 """Draws the soft paintings of a street folder sharp, on the processor, without moving anything: distances and cameras stay as they are.
 
-python sim/sharpen.py <street folder> <new folder> [threads]
+python sim/sharpen.py <street folder> <new folder> [threads] [places to do first, comma separated]
 Real-ESRGAN general x4v3 (BSD-3-Clause, github.com/xinntao/Real-ESRGAN), in neural/weights/sharpen/. The picture is shrunk to the size its detail
 really has, drawn four times as large, and mixed 70 to 30 with the painting. Level pictures first. Can be started again: finished pictures are kept."""
 import json, os, shutil, sys, time
@@ -30,11 +30,11 @@ if __name__ == "__main__":
     old, new = Path(sys.argv[1]), Path(sys.argv[2]); torch.set_num_threads(int(sys.argv[3]) if len(sys.argv) > 3 else 8)
     net = Compact(); net.load_state_dict(torch.load(ROOT / "neural/weights/sharpen/realesr-general-x4v3.pth", map_location="cpu", weights_only=True)["params"]); net = net.eval().to(memory_format=torch.channels_last)
     if not new.exists(): shutil.copytree(old, new, ignore=shutil.ignore_patterns("kf_*.npz", "people_one"))
-    todo = []
+    first = {int(k) for k in sys.argv[4].split(",")} if len(sys.argv) > 4 else set(); todo = []
     for p in sorted((old / "mem").glob("kf_*.npz")):
-        with np.load(p) as d: todo.append((abs(float(d["c2w"][2, 2])) > .2, p))
-    todo.sort(key=lambda t: t[0]); t0, before, after = time.time(), [], []
-    for i, (_, p) in enumerate(todo):
+        with np.load(p) as d: todo.append((json.loads(str(d["meta"])).get("spot") not in first, abs(float(d["c2w"][2, 2])) > .2, p))
+    todo.sort(key=lambda t: t[:2]); t0, before, after = time.time(), [], []
+    for i, (*_, p) in enumerate(todo):
         out = new / "mem" / p.name
         if out.exists(): continue
         with np.load(p) as z: d = {k: z[k] for k in z.files}
