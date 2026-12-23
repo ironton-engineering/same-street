@@ -38,12 +38,13 @@ def run(out, back=0, wall=9., leaves=(), door_moves=True, pause=0., finished=Tru
     if finished: say("finished", r.n)
     r.close(); f = d / "frames.f64"; a = np.fromfile(f).reshape(-1, 18); a[:, 16] = np.arange(len(a)) / 24; a[len(a) // 2:, 16] += pause; a.tofile(f)
     (d / "K.json").write_text(json.dumps(K)); (d / "events.jsonl").write_text("\n".join(map(json.dumps, ev))); (d / "process.json").write_text(json.dumps(dict(code=0 if finished else 1, end="test", plan="test", options=[], offline=True)))
+    Judge.detector = staticmethod(lambda p, names: [dict(box_xyxy=[200 + 400 * k, 150 + 90 * k, 340 + 400 * k, 300 + 90 * k], score=.5 - .1 * k, label="shop sign" if "poster" in names else "bench") for k in range(3)] if "poster" in names or "bench" in names else [])        # the real detector is tried in eval/objects.py
     Judge.depth = staticmethod(lambda p, fov: np.full(p.shape[:2], 2.4 if wall == 9. else wall)); return {k: v[0] for k, v in Judge(out).judge().items()}
 
 
 # Every made-up run is cut together from stills, so C3 (popping) has to fail in all of them.
-CASES = [("nothing wrong", {}, dict(P1="pass", P3="pass", C1="pass", K2="not tested", P5="not tested", C3="fail")),
-         ("one view of eight is another place", dict(back=1), dict(P1="fail")), ("door shut again behind your back", dict(leaves=(1,)), dict(P3="fail")), ("opened door still looks shut", dict(door_moves=False), dict(P3="fail")),
+CASES = [("nothing wrong", {}, dict(P1="pass", P2="pass", P3="pass", C1="pass", K2="not tested", P4="not tested", P5="not tested", C3="fail")),
+         ("one view of eight is another place", dict(back=1), dict(P1="fail")), ("three views of eight are another place", dict(back=3), dict(P1="fail", P2="fail")), ("door shut again behind your back", dict(leaves=(1,)), dict(P3="fail")), ("opened door still looks shut", dict(door_moves=False), dict(P3="fail")),
          ("walked 1.9 m where the wall is 1 m away", dict(wall=1.), dict(C1="fail")), ("walked through a closed door", dict(slam=True), dict(C1="fail")), ("picture stops for 3 s", dict(pause=3.), dict(K2="fail")), ("game crashed", dict(finished=False), dict(K2="fail"))]
 if __name__ == "__main__":
     import contextlib, io
@@ -52,5 +53,5 @@ if __name__ == "__main__":
         with tempfile.TemporaryDirectory() as t:
             with contextlib.redirect_stdout(io.StringIO()): got = run(Path(t) / "r", **how)
             off = {k: got[k] for k in want if got[k] != want[k]}; wrong += bool(off); print(("ok   " if not off else "WRONG"), name, off or "")
-            assert "pass" not in {got[k] for k in ("C4", "R1", "R2", "R3", "K1", "E1", "E2", "P2", "M1")}, "a pass without evidence"
+            assert "pass" not in {got[k] for k in ("C4", "R1", "R2", "R3", "K1", "E1", "E2", "M1")}, "a pass without evidence"
     raise SystemExit(wrong)

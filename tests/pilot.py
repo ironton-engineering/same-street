@@ -79,6 +79,13 @@ class Pilot:
         """The door that leads into this room, if the game has found one."""
         return next((a for a in list(self.w.affordances.items.values()) if a.kind == "door" and a.target_room == self.zone[slug]), None)
 
+    def doors(self): return [a for a in list(self.w.affordances.items.values()) if a.kind == "door" and not a.locked]
+
+    @staticmethod
+    def gap(a, q):
+        """Is this point in the doorway? The way around things never leads through a door: doors are only crossed on purpose, in through()."""
+        n = np.array(a.normal[:2]) / max(np.linalg.norm(a.normal[:2]), 1e-6); d = q - np.array(a.center[:2]); return abs(d @ n) < .4 and abs(d @ np.array([-n[1], n[0]])) < a.half_extents[0] + .4
+
     # movement
     def turn(self, yaw, most=15.):
         while abs(d := wrap(yaw - self.yaw())) > .05: yield 0, float(np.clip(d, -most, most)), False
@@ -88,7 +95,7 @@ class Pilot:
 
     def free(self, x, y, seen):
         k = (round(x / .25), round(y / .25))
-        if k not in seen: nx, ny, hit = self.w.field().resolve_horizontal_collision(k[0] * .25, k[1] * .25, self.p.pos[2], radius=self.p.radius + .04, height=self.p.height); seen[k] = not hit
+        if k not in seen: nx, ny, hit = self.w.field().resolve_horizontal_collision(k[0] * .25, k[1] * .25, self.p.pos[2], radius=self.p.radius + .04, height=self.p.height); seen[k] = not hit and not any(self.gap(a, np.array(k) * .25) for a in self.doors())
         return seen[k]
 
     def route(self, goal, most=6000):
@@ -141,7 +148,9 @@ class Pilot:
     def push(self, name, headings=8, seconds=2.5):
         """Walk straight at whatever is there, all round. The judge compares how far we got with how far away the picture shows it."""
         for k in range(headings):
-            home = self.xy(); yield from self.turn(self.places[name]["yaw"] + 360 / headings * k + 11); yield from self.hold(1); self.say("push", place=name, heading=round(self.yaw() % 360, 1), first=self.made)
+            home, to = self.xy(), self.places[name]["yaw"] + 360 / headings * k + 11
+            if any(a.state == "open" and np.linalg.norm(np.array(a.center[:2]) - home) < 5 and abs(wrap(math.degrees(math.atan2(a.center[1] - home[1], a.center[0] - home[0])) - to)) < 35 for a in self.doors()): continue       # an open door is not a wall
+            yield from self.turn(to); yield from self.hold(1); self.say("push", place=name, heading=round(self.yaw() % 360, 1), first=self.made)
             for _ in range(int(seconds * 3)): yield 1., 0., False
             self.say("pushed", place=name, walked_m=round(float(np.linalg.norm(self.xy() - home)), 3)); yield from self.go(home, name)
 

@@ -26,6 +26,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]; sys.path.insert(0, str(ROOT))
 from eval.capture import apart  # noqa: E402
+from eval import objects  # noqa: E402
 from eval.metrics import DEV, LPIPS, card, flicker, revisit, rigid  # noqa: E402
 
 PLANS = {"quick": ("start,shop:first,straight:first:16,start:return,shop:return,start:again,doors:return", None),
@@ -96,7 +97,7 @@ def depths():
 
 # ------------------------------------------------------------------ judge
 class Judge:
-    depth = None
+    depth = detector = None
 
     def __init__(self, out):
         self.out = Path(out); self.runs = [Run(d) for d in (self.out / "play", self.out / "reload") if (d / "frames.f64").exists() and (d / "events.jsonl").exists() and (d / "K.json").exists()]; self.v, self.net = {k: ("not tested", "", []) for k in NAMES}, LPIPS(); self.pics = self.out / "pictures"; self.pics.mkdir(exist_ok=True)
@@ -141,6 +142,19 @@ class Judge:
         if not r and not miss: return "not tested", "no return visit in this run", []
         words = f"{len(r) - len(bad)} of {len(r)} views the same" + (f"; worst: {', '.join('%s %d deg (gone %.0f%%)' % (x['place'], x['heading'], 100 * x['gone']) for x in sorted(bad, key=lambda x: -x['gone'])[:3])}" if bad else "") + (f"; could not reach {', '.join(sorted(set(miss)))}" if miss else "") + (f". A different place scores {self.elsewhere}" if self.elsewhere else "")
         return ("fail" if bad or miss else "pass"), words, [self.sheets.get(p) for p in dict.fromkeys(x["place"] for x in r)]
+
+    def things(self, visits):
+        """P2: 20 things listed from the first visit by a detector, before any return picture is compared."""
+        if not hasattr(self, "listed"):
+            A = self.shot[0]; self.listed = objects.pick({k: A[i] for k, i in self.first.items() if i in A}, self.runs[0].K, det=self.detector); self.found = []
+            for t in self.listed:
+                for r in self.rows:
+                    if (r["place"], r["heading"]) == (t["place"], t["heading"]) and r["same"] is not None: self.found.append(dict(id=t["id"], visit=r["visit"], run=r["run"], frame=r["frame_later"], **objects.compare(A[self.first[t["place"], t["heading"]]], self.shot[r["run"]][r["frame_later"]], t["box"], self.net)))
+            crop = lambda p, t: cv2.resize((lambda q: p[q[1]:q[3], q[0]:q[2]])(objects.region(t["box"], p.shape, .3, 160)), (200, 200), interpolation=cv2.INTER_AREA)
+            self.crops = sheet(self.pics / "twenty_things.jpg", [[label(crop(A[self.first[t["place"], t["heading"]]], t), f"{t['id']} {t['label']}", 200)] + [label(crop(self.shot[f["run"]][f["frame"]], t), f"{f['visit']} {'ok' if f['same'] else 'CHANGED'} {f['look']:.2f}", 200) for f in self.found if f["id"] == t["id"]] for t in self.listed])
+        f = [x for x in self.found if x["visit"] in visits]; bad = [x for x in f if not x["same"]]; seen = {x["id"] for x in f}; signs = sum(t["sign"] for t in self.listed); name = {t["id"]: t["label"] for t in self.listed}
+        words = f"{len(self.listed)} things listed, {signs} of them signs; {len(seen)} looked up again, {len({x['id'] for x in bad})} changed or gone" + (f" ({', '.join(sorted({name[x['id']] for x in bad}))})" if bad else "")
+        return ("fail" if bad else "pass" if len(seen) == 20 and signs >= 3 else "not tested"), words, [self.crops]
 
     def doors(self, visits):
         e = [x for r in self.runs for x in r.of("door_state") if x["visit"] in visits]; bad = [x for x in e if x["left"] != x["now"]]
@@ -198,17 +212,17 @@ class Judge:
 
     def judge(self):
         r = self.runs[0]; minutes = r.minute(r.n - 1); gaps = np.diff(r.when); self.timeline = sheet(self.pics / "timeline.jpg", [[label(self.shot[0][i], f"minute {r.minute(i):.1f}", 320) for i in t[j:j + 6]] for t in [sorted(i for i in range(0, r.n, max(24, r.n // 60)) if i in self.shot[0])] for j in range(0, len(t), 6)])
-        self.compare(); self.say("P1", *self.layout({"return", "again", "last"}))
+        self.compare(); self.say("P1", *self.layout({"return", "again", "last"})); self.say("P2", *self.things({"return", "again", "last"}))
         s, w = self.doors({"return"}); opened, pic = self.open_door(); shut = [x for x in opened if x["change"] < .25]; self.say("P3", "fail" if shut else s, w + (f"; {len(shut)} of {len(opened)} opened doors still look shut" if opened else "; no opened door was seen"), [pic])
         for k, tags in (("P4", ("after5", "after30")), ("P5", ("reload",))):
-            a, b = self.layout(set(tags)), self.doors(set(tags)); away = {x["visit"] for x in self.rows}; both = [a[0], b[0]]; full = all(t in away for t in tags); self.say(k, "fail" if "fail" in both else "pass" if both == ["pass", "pass"] and full else "not tested", f"{a[1]}; {b[1]}", a[2])
+            a, b, c = self.layout(set(tags)), self.doors(set(tags)), self.things(set(tags)); away = {x["visit"] for x in self.rows}; all3 = [a[0], b[0], c[0]]; full = all(t in away for t in tags); self.say(k, "fail" if "fail" in all3 else "pass" if all3 == ["pass"] * 3 and full else "not tested", f"{a[1]}; {b[1]}; {c[1]}", a[2] + c[2])
         if len(self.runs) < 2 and (self.out / "reload").exists(): self.say("P5", "fail", "the second process did not get as far as showing a picture: read reload/game.log")
         self.solid(); self.space(); self.steady()
         code = (ROOT / "live/play.py").read_text(); crowd = json.loads((max((ROOT / "live/out/runs").glob("*/run.json"), key=lambda p: p.stat().st_mtime)).read_text())["result"].get("people", 0) if list((ROOT / "live/out/runs").glob("*/run.json")) else 0
         self.say("E1", "fail" if crowd and "avenue(" in code else "not tested", "people follow paths typed in by hand (live/actors.py avenue)" if crowd and "avenue(" in code else "needs a read of the code: nothing visible may be placed by hand")
         hole = float(gaps.max()) if len(gaps) else 0.; crash = (r.info.get("code") or 0) != 0; self.say("K2", "fail" if crash or not r.finished or hole > 1 else "pass" if minutes >= 60 else "not tested", f"{minutes:.1f} of 60 minutes without a stop, longest pause {hole:.2f} s, {r.n / max(1e-6, 60 * minutes):.1f} frames/s" + (f"; the game ended early ({r.info.get('end')}, code {r.info.get('code')})" if crash or not r.finished else ""), [self.timeline])
         six = {"start", "shop", "block_rooms", "doors"} <= {e["leg"].split(":")[0] for e in r.of("leg")} and len(self.runs) > 1 and all(q.finished for q in self.runs) and not self.missing; self.say("M1", "pass" if six and all(q.info.get("offline") for q in self.runs) else "not tested", "the game had no network at all" + ("" if six else ", but the full walk test was not completed"))
-        self.say("P2", "not tested", "needs the list of 20 objects (board row 14)"); self.say("E2", "not tested", "run this again with the second district"); self.say("C4", "not tested", "needs a reviewer"); self.say("R1", "not tested", "needs ten people"); self.say("R2", "not tested", "needs minute 1 and minute 60 in the same vote"); self.say("R3", "not tested", "needs a look at the video" if crowd else "nobody was on the street in this run", [self.timeline]); self.say("K1", "not tested", "needs a first-time player: this walk was scripted")
+        self.say("E2", "not tested", "run this again with the second district"); self.say("C4", "not tested", "needs a reviewer"); self.say("R1", "not tested", "needs ten people"); self.say("R2", "not tested", "needs minute 1 and minute 60 in the same vote"); self.say("R3", "not tested", "needs a look at the video" if crowd else "nobody was on the street in this run", [self.timeline]); self.say("K1", "not tested", "needs a first-time player: this walk was scripted")
         return self.write(minutes)
 
     def write(self, minutes):
@@ -216,7 +230,7 @@ class Judge:
         lines = [f"# Walk test: {self.out.name}", "", f"**{n['pass']} pass, {n['fail']} fail, {n['not tested']} not tested**, of 17. {minutes:.1f} minutes played, {r.n} frames. Plan: `{r.info.get('plan')}`. Options: `{' '.join(r.info.get('options', []))}`.", "", "A pass here is a pass by the numbers. It is not confirmed until someone has looked at the pictures.", "", "| ID | Requirement | Verdict | Why | Pictures |", "| --- | --- | --- | --- | --- |"]
         lines += [f"| {k} | {NAMES[k]} | **{v}** | {why} | {' '.join(f'[{Path(p).stem}]({rel(p)})' for p in pics)} |" for k, (v, why, pics) in self.v.items()]; stuck = [e for q in self.runs for e in q.of("blocked", "no_door", "not_reached")]
         lines += ["", "## Where the player got stuck", ""] + ([f"- minute {self.runs[0].minute(e['frame']):.1f}, at {e['pos']}: {e['what']} {e.get('name') or e.get('into') or e.get('place') or ''} {'%.1f m short' % e['short_by_m'] if 'short_by_m' in e else ''}" for e in stuck[:40]] or ["Nowhere."])
-        (self.out / "report.md").write_text("\n".join(lines) + "\n"); (self.out / "report.json").write_text(json.dumps(dict(verdicts={k: dict(verdict=v, why=w, pictures=[rel(p) for p in ps]) for k, (v, w, ps) in self.v.items()}, minutes=round(minutes, 2), frames=r.n, limits=SAME, elsewhere=self.elsewhere, views=self.rows, steady=self.steps, stuck=stuck), indent=1, default=float)); print("\n".join(lines)); print(self.out / "report.md"); return self.v
+        (self.out / "report.md").write_text("\n".join(lines) + "\n"); (self.out / "report.json").write_text(json.dumps(dict(verdicts={k: dict(verdict=v, why=w, pictures=[rel(p) for p in ps]) for k, (v, w, ps) in self.v.items()}, minutes=round(minutes, 2), frames=r.n, limits=SAME, elsewhere=self.elsewhere, views=self.rows, things=self.listed, found=self.found, steady=self.steps, stuck=stuck), indent=1, default=float)); print("\n".join(lines)); print(self.out / "report.md"); return self.v
 
 
 def main(args):
