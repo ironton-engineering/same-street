@@ -6,8 +6,8 @@ import numpy as np
 
 from world import EmergentWorld
 
-DOORS = [dict(leaf=[[-.5, -9, 0], [.5, -9, 0], [.5, -9, 2.1], [-.5, -9, 2.1]], out=[0, -1], into=5, room=None),
-         dict(leaf=[[2, -7, 0], [2, -6, 0], [2, -6, 2.1], [2, -7, 2.1]], out=[-1, 0], into=6, room=5)]
+DOORS = [dict(center=[0, -9, 1.05], normal=[0, -1], half_width=.5, height=2.1, source_zone=1, target_zone=5),
+         dict(center=[2, -6.5, 1.05], normal=[-1, 0], half_width=.5, height=2.1, source_zone=5, target_zone=6)]
 
 
 def wall(field, a, b, side):

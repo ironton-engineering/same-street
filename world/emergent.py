@@ -195,19 +195,22 @@ class EmergentWorld:
         return out
 
     def add_doors(self, found: list[dict[str, Any]]) -> None:
-        """Doors the painter of the block found, shut. Each: leaf [hinge bottom, far bottom, far top, hinge top] in world metres,
-        out [x, y] pointing out of the room, into (zone id of the room), room (zone id of the room it is in, or null for the street)."""
+        """Doors the block painter found (doors.json of neural/block.py), all shut: center, normal pointing out of the room, half_width, height,
+        source_zone (a street or the room the door is in) and target_zone, the room behind it."""
+        rooms = {a.zone_id for a in self.router.anchors if a.kind == "interior"}
         for d in found:
-            leaf = np.asarray(d["leaf"], dtype=float)
-            n = np.asarray(d["out"][:2], dtype=float) / np.hypot(*d["out"][:2])
-            wide, mid = np.hypot(*(leaf[1] - leaf[0])[:2]), leaf.mean(0)
-            half = [max(0.54, wide / 2 + 0.05), 0.36, max(0.95, (leaf[2, 2] - leaf[0, 2]) / 2 + 0.1)]
+            n, mid, tall, hw = np.asarray(d["normal"][:2], dtype=float), np.asarray(d["center"], dtype=float), float(d["height"]), float(d["half_width"])
+            n /= np.hypot(*n)
+            low, side = mid[2] - tall / 2, np.array([n[1], -n[0]]) * hw         # the hinge is on one side, seen from outside
+            leaf = np.array([[*(mid[:2] - side), low], [*(mid[:2] + side), low], [*(mid[:2] + side), low + tall], [*(mid[:2] - side), low + tall]])
+            half = [max(0.54, hw + 0.05), 0.36, max(0.95, tall / 2 + 0.1)]
             pad = np.array([max(half[:2])] * 2 + [half[2]])
             key = f"door:{self.affordances._next_id}"
             self.affordances._next_id += 1
             self.affordances.items[key] = a = Affordance(
                 key, "door", d.get("label", "door"), 1.0, (mid - pad).tolist(), (mid + pad).tolist(), leaf[0].tolist(), leaf[3].tolist(), [*n.tolist(), 0.0],
-                mid.tolist(), math.atan2(-n[0], n[1]), half, caption=d.get("label", "door"), locked=False, source_room=d.get("room"), target_room=int(d["into"]), leaf=leaf.tolist())
+                mid.tolist(), math.atan2(-n[0], n[1]), half, caption=d.get("label", "door"), locked=False,
+                source_room=d["source_zone"] if d["source_zone"] in rooms else None, target_room=int(d["target_zone"]), leaf=leaf.tolist())
             self.occupancy.add_or_toggle_edit("door", key, a.center, a.half_extents, a.yaw, open_state=False, caption=a.caption)
 
     def _is_neural_memory(self) -> bool:
