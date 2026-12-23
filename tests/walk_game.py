@@ -227,7 +227,7 @@ class Judge:
         if not hasattr(self, "listed"):
             A = self.shot[0]; at = {**self.first, **self.listed_at}; seen = lambda core: {k: A[i] for k, i in at.items() if i in A and (k[0] in CORE) == core}; self.found = []
             def pick():                                         # first from the places that every later visit looks at again
-                det = self.detector or objects.detector(); got = objects.pick(seen(True), self.runs[0].K, det=det); more = objects.pick(seen(False), self.runs[0].K, n=20 - len(got), det=det) if len(got) < 20 else []
+                det = self.detector or objects.detector(); got = objects.pick(seen(True), self.runs[0].K, det=det); rest = seen(False); more = objects.pick(dict(sorted(rest.items(), key=lambda v: v[0][0] not in ("cafe", "laundry"))[:24]), self.runs[0].K, n=20 - len(got), det=det) if len(got) < 20 else []
                 for t in more: t["id"] += len(got)
                 return got + more
             self.listed = self.keep(f"things {sorted(at.items())}", pick)
