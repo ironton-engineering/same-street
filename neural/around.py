@@ -3,8 +3,8 @@
 Its views used to be measured one by one, and each kept its own answer: a palm's trunk came from the level view and its crown
 from the slanted one, a few metres apart, so it snapped in two as soon as the camera moved. Window glass was measured a little too far or too near,
 so shopfronts leaned. Here every pair of neighbouring pixels takes its difference in distance from the one view that sees it best,
-and all pixels are solved together. Where the surface is a wall the difference is that of an upright wall; where it is ground, of flat
-ground. Real edges, such as a recess or a kerb, are kept.
+and all pixels are solved together. Points above each other on one wall are tied so that the wall stands upright, and the road is held flat at the
+depth of the eye. Relief, such as a balcony, a recess or a kerb, is kept.
 """
 from __future__ import annotations
 
@@ -88,26 +88,23 @@ def whole(z: torch.Tensor, normal: torch.Tensor, cams: torch.Tensor, K: torch.Te
     L0, up, sky, gx, gy, seen, lo = _best_links(z, normal, cams, K, d, old)
     del d
     down = lambda t: torch.cat([t[1:], t[-1:]])
-    wall, ground = up < 0.2, (up > 0.95) & (lat < -0.02)[:, None]
-    # what an upright wall and a flat floor would do from one row to the next
-    c = torch.log(torch.cos(lat))
-    g_wall = (c - down(c))[:, None]
-    s = torch.log(torch.sin(-lat).clamp(min=1e-4))
-    g_floor = torch.where(lat < -0.02, s - down(s), 0.0)[:, None]
-    known_x, known_y = torch.isfinite(gx), torch.isfinite(gy)
-    gx, gy = torch.nan_to_num(gx), torch.nan_to_num(gy)
-    edge_x, edge_y = gx.abs() > 5 * EDGE, gy.abs() > 5 * EDGE + g_floor.abs() * 2
-    up_y = wall & down(wall) & ((gy - g_wall).abs() < EDGE)
-    fl_y = ground & down(ground) & ((gy - g_floor).abs() < EDGE + 0.3 * g_floor.abs())
-    fl_x = ground & torch.roll(ground, -1, 1) & (gx.abs() < EDGE)
-    gy = torch.where(up_y, g_wall, torch.where(fl_y, g_floor, gy))
-    gx = torch.where(fl_x, 0.0, gx)
-    wx = known_x * torch.where(fl_x, 3.0, torch.where(edge_x, 0.05, 1.0))
-    wy = known_y * torch.where(up_y | fl_y, 3.0, torch.where(edge_y, 0.05, 1.0))
-    wy[-1] = 0
-    # what is held on to: a little of every view's own answer, more of what memory knows, and the ground at eye height
     on = torch.isfinite(L0)
-    want, hold = torch.where(on, L0, 0.0), torch.where(on, 1e-5, 1.0)
+    wall, ground = up < 0.25, (up > 0.95) & (lat < -0.02)[:, None]
+    c, s = torch.log(torch.cos(lat)), torch.log(torch.sin(-lat).clamp(min=1e-4))
+    wx, wy = torch.isfinite(gx).float(), torch.isfinite(gy).float()
+    gx, gy = torch.nan_to_num(gx), torch.nan_to_num(gy)
+    wx, wy = wx * torch.where(gx.abs() > EDGE, 0.05, 1.0), wy * torch.where(gy.abs() > EDGE + (s - down(s)).abs()[:, None] * 2, 0.05, 1.0)
+    wy[-1] = 0
+    # An upright wall: two of its points above each other are equally far away over the ground. Asked of points 3 and 9 degrees apart, not of
+    # neighbours, because a front has balconies and ledges: forcing every pixel upright adds their errors up into a lean.
+    ties = []
+    for deg, slack in ((3.0, 0.035), (9.0, 0.07)):
+        k = round(deg / tall * h)
+        flat = (c[:-k] - c[k:])[:, None]                                    # log distance grows by this much from row y to row y + k
+        both = wall[:-k] & wall[k:] & on[:-k] & on[k:] & ((torch.nan_to_num(L0[k:] - L0[:-k]) - flat).abs() < slack)
+        ties.append((k, both * (4.0 / k), flat))
+    # what is held on to: a little of every view's own answer, more of what memory knows, and the ground at eye height
+    want, hold = torch.where(on, L0, 0.0), torch.where(on, 1e-4, 1.0)
     if old is not None:
         same = on & torch.isfinite(lo) & ((lo - L0).abs() < 0.2)
         want, hold = torch.where(same, lo, want), torch.where(same, 1e-3, hold)
@@ -115,12 +112,22 @@ def whole(z: torch.Tensor, normal: torch.Tensor, cams: torch.Tensor, K: torch.Te
     near = on & ground & ((L0 - floor).abs() < 0.04) & (floor < math.log(15.0))
     want, hold = torch.where(near, floor, want), torch.where(near, 1e-2, hold)
 
+    pad = lambda f, k: torch.cat([f.new_zeros(k, w), f]) - torch.cat([f, f.new_zeros(k, w)])       # what a tie between rows y and y + k adds to each
+
     def A(x):
-        fx, fy = wx * (torch.roll(x, -1, 1) - x), wy * (down(x) - x)
-        return hold * x - fx + torch.roll(fx, 1, 1) - fy + torch.cat([torch.zeros_like(fy[:1]), fy[:-1]])
-    fx, fy = wx * gx, wy * gy
-    b = hold * want - fx + torch.roll(fx, 1, 1) - fy + torch.cat([torch.zeros_like(fy[:1]), fy[:-1]])
-    D = hold + wx + torch.roll(wx, 1, 1) + wy + torch.cat([torch.zeros_like(wy[:1]), wy[:-1]])
+        fx, fy = wx * (torch.roll(x, -1, 1) - x), wy[:-1] * (x[1:] - x[:-1])
+        out = hold * x - fx + torch.roll(fx, 1, 1) + pad(fy, 1)
+        for k, t, _ in ties:
+            out += pad(t * (x[k:] - x[:-k]), k)
+        return out
+    fx, fy = wx * gx, (wy * gy)[:-1]
+    b = hold * want - fx + torch.roll(fx, 1, 1) + pad(fy, 1)
+    D = hold + wx + torch.roll(wx, 1, 1)
+    both_ends = lambda t, k: torch.cat([t.new_zeros(k, w), t]) + torch.cat([t, t.new_zeros(k, w)])
+    D = D + both_ends(wy[:-1], 1)
+    for k, t, flat in ties:
+        b += pad(t * flat, k)
+        D = D + both_ends(t, k)
     x = want.clone()
     r = b - A(x)
     y = r / D

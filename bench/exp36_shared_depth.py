@@ -1,5 +1,5 @@
 """The chain of exp35 again, with one shared depth per spot and a check that it stays the same street.
-python bench/exp36_shared_depth.py <first panorama.jpg> <heading> <way> <scene.txt> <photo for the lens> <out folder> [gap m ...]"""
+python bench/exp36_shared_depth.py <first panorama.jpg> <heading> <way> <scene.txt> <photo for the lens> <out folder> [gap m ...], gap 0 = only store and warp"""
 import sys, time
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]; sys.path.insert(0, str(ROOT))
@@ -21,11 +21,16 @@ with gpu_lock(), torch.no_grad():
         from eval.broken import Broken
         judge = Broken().pano
     L = Lifter(); K = L(load(photo, (W, H)))["K"].cpu().numpy(); P = Painter(fast=True); mem = Memory(); im = Imaginer(mem, K, H, W, painter=P, lifter=L); S = Spots(im, print, judge); first = load(pano).float() / 255; d = look_pose((0, 0, 0), way)[:2, 2]
-    t = time.time(); o = S.put(first, (*p0, 1.65), yaw0, SC); tell(f"stored in {time.time() - t:.0f} s", o); mem.save(out / "mem_0")
+    # everything finished is on disk: run it again after a crash and it goes on from there
+    if (out / "mem_0/edits.json").exists():
+        mem = Memory.load(out / "mem_0"); print("mem_0 already there", flush=True)
+    else:
+        t = time.time(); o = S.put(first, (*p0, 1.65), yaw0, SC); tell(f"stored in {time.time() - t:.0f} s", o); mem.save(out / "mem_0")
     for x in (4, 8, 12):
         a, k, _ = surround(mem, (*(p0 + d * x), 1.65), way); save(fill_holes(a, k), f"warp_{x:02d}.jpg")
-    for gap in gaps:
-        m = Memory.load(out / "mem_0"); S.im = Imaginer(m, K, H, W, painter=P, lifter=L); S.made = [((*p0, 1.65), yaw0, first)]
-        for i in range(1, 16 // gap + 1):
+    for gap in [g for g in gaps if g > 0]:
+        mark = out / f"mem_{gap}m_steps.txt"; done = int(mark.read_text()) if mark.exists() else 0
+        m = Memory.load(out / (f"mem_{gap}m" if done else "mem_0")); S.im = Imaginer(m, K, H, W, painter=P, lifter=L)
+        for i in range(done + 1, 16 // gap + 1):
             q = S.along((*(p0 + d * gap * i), 1.65), way, SC); tell(f"{gap}m steps, at {gap * i} m", q); save(q["plan"], f"{gap}m_at{gap * i:02d}.jpg"); save(q["torn"], f"{gap}m_torn{gap * i:02d}.jpg")
-        m.save(out / f"mem_{gap}m")
+            m.save(out / f"mem_{gap}m"); mark.write_text(str(i))
