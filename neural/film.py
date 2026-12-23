@@ -260,6 +260,7 @@ class Recall:
         self.eye, self.every, self.refused = eye, every, 0
         self.doors, self._leaves, self._rounds = [], {}, {}
         self.sure = 0.35            # how sharply a painted picture must show something to be held to it
+        self.spare = False          # True: where the painted pictures show a new place whole, the walked ones aren't looked at
         self.sky_hold = 0.0         # how firmly a new place keeps to the shared sky: 0 lets the model make up its own clouds
         self.fov = float(2 * torch.rad2deg(torch.atan(self.K[0, 2] / self.K[0, 0])))
 
@@ -455,7 +456,11 @@ class Recall:
         hold=True, for a place being drawn for the first time: what the painted station shows sharply goes over the film, because
         the film there is only what the model made up a moment ago. `hold` in the result says how sharply (0 where it doesn't)."""
         zones, allow_sky, doors = self.side(c2w, zones, allow_sky)
-        a = self.film.recall(c2w, self.K, h, w, state, zones)
+        b = self.painted(c2w, h, w, state, allow_sky, zones, doors) if hold and self.spare else None
+        if b is not None and float(self._sure(b).float().mean()) > 0.99:
+            film, a = False, {"rgb": b["rgb"], "depth": b["depth"], "known": b["known"], "sharp": b["sharp"]}      # what it shows is laid over these below; none of it counts as walked
+        else:
+            a = self.film.recall(c2w, self.K, h, w, state, zones)
         moved = self.touched(c2w, h, w, self.changed(c2w, state, zones, doors))
         if moved is not None:                                           # a frame from before the door moved knows nothing about the doorway
             a = {**a, "known": a["known"] & ~moved, "depth": torch.where(moved, torch.nan, a["depth"])}
@@ -463,9 +468,8 @@ class Recall:
             a = {**a, "known": torch.zeros_like(a["known"]), "depth": torch.full_like(a["depth"], torch.nan)}
         known = a["known"]
         rgb, depth = a["rgb"], torch.where(a["depth"] > SKY / 2, torch.inf, a["depth"])
-        b = None
         if hold or (not (quick and film) and float(known.float().mean()) < 0.995):
-            b = self.painted(c2w, h, w, state, allow_sky, zones, doors)
+            b = self.painted(c2w, h, w, state, allow_sky, zones, doors) if b is None else b
             # a hairline between two pieces of the same frame is filled from its sides, not from a hint
             wide = _dilate(_erode(~known, 2), 3) & ~known
             take = wide & b["known"]
@@ -644,6 +648,7 @@ class Walker:
         self.hold, self.R, self.rec, self.scene, self.near, self.wait = hold, R, rec, scene, near, []
         self.last = None            # the last frames shown, when the encoder hasn't followed them
         self.true = True            # hold new places to the painted colours
+        self.cuts = set()           # what a new place may do without: "film" (Recall.spare), "look" (the last look ahead is moved over on a straight way), "pass" (one pass if nearly all is painted)
         self.quick = True           # pictures between two full ones are moved over instead of drawn
         self.air = None             # air(rgb, depth, pose) -> rgb: wind in the clouds and leaves of what the model starts from
 
@@ -740,10 +745,11 @@ class Walker:
             every, need = list(poses) + ahead, range(0 if first or self.last is not None else 3, n + 3)
             full = dict(zip(at, zip(g, look)))
             b = {k: full[k][0] for k in full}
+            straight = "look" in self.cuts and float((np.asarray(every[at[-1]])[:3, 2] * np.asarray(every[-1])[:3, 2]).sum()) > np.cos(np.radians(1.5))
             for k in sorted(need, key=lambda k: -k):                     # the last one is drawn in full, those between two are moved over
                 if k not in b:
                     near = sorted((j for j in b if j in full or j == need[-1]), key=lambda j: abs(j - k))
-                    b[k] = self.rec.station(every[k], **kw) if k == need[-1] or not self.quick or abs(near[0] - k) > 3 or self._doorway(every[k], zones) \
+                    b[k] = self.rec.station(every[k], **kw) if k == need[-1] and not straight or not self.quick or abs(near[0] - k) > 3 or self._doorway(every[k], zones) \
                         else self.rec.between(every[k], [(every[j], b[j]) for j in near[:2]])
             pic = {k: full[k][1] if k in full else paint(b[k], every[k], k) for k in need}
             stack = lambda ks: torch.stack([pic[k] for k in ks])
@@ -756,16 +762,19 @@ class Walker:
             if folk:
                 m = by_patch(torch.stack([torch.stack([folk[k] for k in ks if k in folk]).amax(0) for ks in ([range(1), range(1, 5)] if first else [range(3, 4), range(4, 8)])]), 12)
                 level = torch.where(m > 0, m, level)
+            free = float((level > 0.625).float().mean())                # the share nobody has painted, or where a rough figure stands
+            if "pass" in self.cuts and not first and free < 0.05 and not (folk and float(m.max()) > 0.625):
+                R.sig, level = [0.625], level.clamp(max=0.625)
             z = R.step(z, R.control(look, 1), level)
             f, held = R.tae.decode(z), float((level < 1).float().mean())
             R.learn(z, f)
             self.last = None
         else:
-            f, held = R.draw(look, g[0]["rgb"] if first else None), 0.0
+            f, held, free = R.draw(look, g[0]["rgb"] if first else None), 0.0, 1.0
             self.last = f[-5:].float() / 255
         R.anchor = None
         self._keep(list(zip(at, g)), f, poses, folk, state, zone, zones, allow_sky, over)
-        return f, {"recalled": False, "far": far, "passes": len(NEW), "kept": 0, "held": held}
+        return f, {"recalled": False, "far": far, "passes": len(R.sig), "kept": 0, "held": held, "free": free}
 
     def _mend(self, g, at, kw):
         """Where somebody stood when a place was first drawn, nothing was stored. The painted pictures fill that, not a blur."""
