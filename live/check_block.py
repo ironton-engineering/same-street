@@ -11,7 +11,8 @@ for f in sorted(glob.glob(src+"/mem/kf_*.npz")):
     d=np.load(f); k=K(); k.rgb=torch.from_numpy(d["rgb"]); k.depth=torch.from_numpy(d["depth"]).float(); k.c2w=torch.from_numpy(d["c2w"]).float(); k.K=torch.from_numpy(d["K"]).float(); k.own=torch.from_numpy(d["own"]) if "own" in d else torch.ones_like(k.depth,dtype=torch.bool)
     m=json.loads(str(d["meta"])); k.zone,k.spot,k.state,k.prompt=m.get("zone"),m.get("spot"),m.get("state") or {},m.get("prompt",""); fr.append(k)
 mem=types.SimpleNamespace(frames=fr, edits={}, render=lambda *a,**k: None, invalidate=lambda *a,**k: None)
-w=EmergentWorld.from_spec("specs/coral_mile",device="cpu",memory=mem); w.hydrate_from_memory(snap_player_to_first=True); w.WALK_SPEED=1.4; w.add_doors(json.load(open(src+"/doors.json")))
+spec=Path(src)/"spec.txt"; spec=spec.read_text().strip() if spec.exists() else "coral_mile"
+w=EmergentWorld.from_spec("specs/"+spec,device="cpu",memory=mem); w.hydrate_from_memory(snap_player_to_first=True); w.WALK_SPEED=1.4; w.add_doors(json.load(open(src+"/doors.json")))
 for a in w.affordances.items.values(): print(a.state_key, np.round(a.center,2), np.round(a.normal,2), a.source_room, a.target_room, "leaf", np.round(a.leaf,2).tolist() if a.leaf else None)
 places=[(*q["pos"][:2], q["zone"]) for q in json.load(open(src+"/spots.json"))]
 held=limit(w, places)
