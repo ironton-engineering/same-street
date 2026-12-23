@@ -1,8 +1,10 @@
 """Real first-person street footage to calibrate against, from Wikimedia Commons (CC BY). Writes eval/reference/*.mp4 + manifest.json.
 
 Only the seconds we need are read from each file. One request at a time.
+  python eval/fetch_reference.py         5 s clips for calibration
+  python eval/fetch_reference.py vote    10 s clips for the vote on R1 and R2, at moments drawn at random, into eval/reference/vote/
 """
-import json, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
+import json, random, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
 OUT = Path(__file__).resolve().parent / "reference"
@@ -103,13 +105,15 @@ def cut(name, remote, t):
 
 
 if __name__ == "__main__":
-    OUT.mkdir(exist_ok=True); src, clips = {}, []
+    VOTE = sys.argv[1:] == ["vote"]; draw = random.Random(20261223)
+    if VOTE: OUT, SECONDS, PER = OUT / "vote", 10, 3
+    OUT.mkdir(parents=True, exist_ok=True); src, clips = {}, []
     for k, title in SOURCES.items():
         with tempfile.TemporaryDirectory() as d:
             try:
                 src[k] = info(title); have = []; remote = lambda: have[0] if have else have.append(Remote(src[k]["url"], d)) or have[0]
                 for i in range(PER):
-                    t = src[k]["seconds"] * (0.08 + 0.84 * i / (PER - 1))
+                    t = src[k]["seconds"] * (draw.uniform(.05 + .3 * i, .05 + .3 * i + .27) if VOTE else 0.08 + 0.84 * i / (PER - 1))
                     try: clips.append(dict(file=cut(k, remote, t), source=k, start=round(t, 1))); print(clips[-1]["file"], "ok", flush=True)
                     except (IOError, subprocess.SubprocessError, RuntimeError) as e: print("failed", k, round(t), type(e).__name__, e, flush=True)
             except Exception as e: print("failed", k, type(e).__name__, e, flush=True)
