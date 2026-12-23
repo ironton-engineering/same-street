@@ -13,7 +13,7 @@ import numpy as np
 
 from .capture import Capture, read_video, saved
 from .corrupt import LEVELS, RETURN, WHOLE, asked_more, damage
-from .metrics import Realism, detail, flicker, frozen, motion, revisit
+from .metrics import DEV, Realism, detail, flicker, frozen, motion, revisit
 from .score import HERE, METRICS, OUT, Meter, blocks, total
 
 REF = HERE / "reference"
@@ -65,7 +65,7 @@ def join(parts):
 
 def matrix():
     import torch
-    M = Meter(); held = np.load(REF / "held.npz"); full = M.bank; walk = saved("day_b"); table = {}
+    M = Meter(); held = np.load(REF / "held.npz"); full = M.bank; banks = {k[5:]: torch.from_numpy(held[k].astype(np.float32)).to(DEV) for k in held.files}; walk = saved("day_b"); table = {}
     parts = [walk.cut(0, 73), walk.cut(171, 268), walk.cut(330, 430)]                     # out, turning, coming back: exact camera, stored street
     real = [next(c for c in clips() if c["source"] == s) for s in dict.fromkeys(c["source"] for c in clips())]; films = [(c["source"], read_video(REF / c["file"], 0, 49)) for c in real]
     rng = np.random.default_rng(1)
@@ -77,7 +77,7 @@ def matrix():
         for p in parts:
             q = Capture(p.name, damage(p.frames, kind, s), asked_more(p.c2w, s) if kind == "slow_turn" and s else p.c2w, p.K); got.append(M.measure(q, parts=("rigid", "flicker", "motion")))
         for src, v in films:
-            M.bank = torch.from_numpy(held[f"bank_{src}"].astype(np.float32)); w = damage(v, kind, s); r, _ = M.look(w, (12, 24, 36)); got.append({k: (np.array([x["frame"] for x in r]), np.array([x[k] for x in r])) for k in ("detail", "detail_off", "unreal")})
+            M.bank = banks[src]; w = damage(v, kind, s); r, _ = M.look(w, (12, 24, 36)); got.append({k: (np.array([x["frame"] for x in r]), np.array([x[k] for x in r])) for k in ("detail", "detail_off", "unreal")})
         M.bank = full; return join(got)
     def back(kind, s):
         r = [revisit(a, b, M.net) for a, b in zip(first, np.concatenate([damage(x[None], kind, s, seed=i) for i, x in enumerate(second)]))]; at = 100 * np.arange(len(r))

@@ -1,4 +1,5 @@
-"""The measurements. All run on the processor and use only frames and the requested camera (see capture.py).
+"""The measurements. The networks run on the graphics card, a moment at a time under the project's lock; point tracking runs on a few
+processor threads. EVAL_DEVICE=cpu keeps everything off the card. They use only frames and the requested camera (see capture.py).
 
 consistency   rigid()    follow points for a second, place them in 3D, see how far the picture strays from any solid world
               revisit()  same camera, later: how far things moved, how much they look different
@@ -11,6 +12,8 @@ quality       Realism    share of the picture unlike anything in real street foo
 """
 from __future__ import annotations
 
+import contextlib
+import os
 from pathlib import Path
 
 import cv2
@@ -19,6 +22,19 @@ import torch
 import torch.nn.functional as F
 
 HERE = Path(__file__).resolve().parent
+DEV = "cuda" if os.environ.get("EVAL_DEVICE", "cuda") == "cuda" and torch.cuda.is_available() else "cpu"
+cv2.setNumThreads(4); torch.set_num_threads(4)           # leave the rest of the machine alone
+
+
+@contextlib.contextmanager
+def card():
+    """The one-job-at-a-time lock, held only while a network runs."""
+    if DEV == "cpu":
+        yield; return
+    from live.gpu import gpu_lock
+    with gpu_lock(quiet=True): yield
+
+
 gray = lambda f: cv2.cvtColor(f, cv2.COLOR_RGB2GRAY)
 
 
@@ -183,12 +199,12 @@ def revisit(a, b, net, allow=6.0):
 class LPIPS:
     def __init__(self):
         import lpips
-        self.net = lpips.LPIPS(net="alex", verbose=False).eval()
+        self.net = lpips.LPIPS(net="alex", verbose=False).eval().to(DEV)
 
     @torch.no_grad()
     def __call__(self, a, b):
-        t = lambda x: torch.from_numpy(np.ascontiguousarray(x)).permute(2, 0, 1)[None].float() / 127.5 - 1
-        return float(self.net(t(a), t(b)))
+        t = lambda x: torch.from_numpy(np.ascontiguousarray(x)).permute(2, 0, 1)[None].float().to(DEV) / 127.5 - 1
+        with card(): return float(self.net(t(a), t(b)))
 
 
 def flicker(frames, step=1):
@@ -223,14 +239,15 @@ class Realism:
 
     def __init__(self, layers=(3, 6), size=(616, 1120)):
         from transformers import AutoModel
-        self.net = AutoModel.from_pretrained(HERE / "weights/dinov2-base").eval(); self.layers, self.size = layers, size; self.bank = self.cut = None
+        self.net = AutoModel.from_pretrained(HERE / "weights/dinov2-base").eval().to(DEV); self.layers, self.size = layers, size; self.bank = self.cut = None
 
     @torch.no_grad()
     def patches(self, frame):
         """u8 H W 3 -> 44 80 D, unit length, averaged over 3x3 patches so one odd pixel does not decide."""
         x = torch.from_numpy(np.ascontiguousarray(frame)).permute(2, 0, 1).float()[None] / 255
         x = (F.interpolate(x, self.size, mode="bicubic", antialias=True, align_corners=False).clamp(0, 1)[0] - self.MEAN) / self.STD
-        h = self.net(x[None], output_hidden_states=True).hidden_states; gh, gw = self.size[0] // 14, self.size[1] // 14; f = []
+        with card(): h = [y.cpu() for y in self.net(x[None].to(DEV), output_hidden_states=True).hidden_states]
+        gh, gw = self.size[0] // 14, self.size[1] // 14; f = []
         for l in self.layers:
             y = h[l][0, 1:].T.view(-1, gh, gw)[None]; f.append(F.normalize(F.avg_pool2d(y, 3, 1, 1, count_include_pad=False)[0], dim=0))
         return F.normalize(torch.cat(f), dim=0).permute(1, 2, 0)
@@ -238,4 +255,5 @@ class Realism:
     @staticmethod
     def far(p, bank):
         """Distance of every patch to its nearest real patch, 0..2."""
-        q = p.reshape(-1, p.shape[-1]); return torch.cat([1 - (c @ bank.T).amax(1) for c in q.split(2048)]).view(p.shape[:-1])
+        q = p.reshape(-1, p.shape[-1])
+        with card(): b = bank.to(DEV); return torch.cat([(1 - (c.to(DEV) @ b.T).amax(1)).cpu() for c in q.split(4096)]).view(p.shape[:-1])

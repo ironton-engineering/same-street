@@ -16,6 +16,7 @@ from .station import _blur, _smooth_dist, _smooth_fill
 
 SKY = 1500.0        # sky is a surface this far away, so it moves with the camera like everything else
 TURN = 2.0          # metres that a turn of one radian counts for
+NEAR, EMPTY = 0.05, 0.20    # share of the view that may be an invented thing in the player's face, or stand where there was only air
 
 
 class Film(Memory):
@@ -124,7 +125,7 @@ class Recall:
     def __init__(self, hint: Memory, lifter, K, eye: float = 1.65, every: float = 0.3, nearest: int = 3):
         self.hint, self.lifter, self.K = hint, lifter, hint._t(K)
         self.film = Film(hint.device, nearest)
-        self.eye, self.every = eye, every
+        self.eye, self.every, self.refused = eye, every, 0
         self.fov = float(2 * torch.rad2deg(torch.atan(self.K[0, 2] / self.K[0, 0])))
 
     @property
@@ -190,13 +191,14 @@ class Recall:
         b = self.hint.render(c2w, self.K, h, w, state, limit=8, allow_sky=allow_sky, zones=zones)
         return {"rgb": fill_holes(b["rgb"], b["known"], b["depth"]).clamp(0, 1), "depth": b["depth"], "hold": torch.where(self._sure(b) & torch.isfinite(b["depth"]), b["sharp"], 0.0)}
 
+    def wanted(self, c2w, state=None, zone=None) -> bool:
+        d = self.film.distance(self.hint._t(c2w), state, None if zone is None else (zone,))
+        return not len(d) or d.min() >= self.every
+
     @torch.no_grad()
-    def store(self, rgb, c2w, g, prompt="", state=None, zone=None, force=False, own=None) -> dict | None:
-        """rgb u8: the finished frame at c2w, g: the guide it was drawn from, own: False where people stand. Kept if no stored frame is near this pose."""
+    def shape(self, rgb, c2w, g) -> tuple[torch.Tensor, dict]:
+        """Depth of a finished frame, in line with the guide it was drawn from."""
         c = self.hint._t(c2w)
-        d = self.film.distance(c, state, None if zone is None else (zone,))
-        if not force and len(d) and d.min() < self.every:
-            return None
         z = self.lifter(rgb, self.fov, quick=True)["depth"]
         old = torch.where(g["known"], g["depth"], torch.nan)
         ok = torch.isfinite(old)
@@ -207,8 +209,54 @@ class Recall:
         if float(same.float().mean()) > 0.05:                            # lean towards what is stored, smoothly
             field = _blur(_smooth_fill(off, same.float())[..., None], 24)[..., 0]
             z = z * torch.exp(field.clamp(-0.2, 0.2) * _smooth_dist(same, 200))
+        return z, {"off": float(off[same].abs().mean()) if bool(same.any()) else 1.0, **fit}
+
+    @torch.no_grad()
+    def doubt(self, z, c2w, g, zones=None, own=None, indoors=False) -> dict:
+        """What speaks against a finished frame, from what was known before it. Shares of the view.
+
+        near:  something solid right at the eye that no guide put there. A wall the player walked up to is in the guide.
+        empty: something solid where a station, or a stored frame from elsewhere, looked straight through.
+        """
+        s, c = 4, self.hint._t(c2w)
+        z, was, known = z[s // 2::s, s // 2::s], g["depth"][s // 2::s, s // 2::s], g["known"][s // 2::s, s // 2::s]
+        rays = pixel_rays(self.K, *g["depth"].shape)[s // 2::s, s // 2::s]
+        ray = rays * torch.where(torch.isfinite(z), z, 1e4)[..., None]
+        pts = c[:3, 3] + ray @ c[:3, :3].T
+        solid = torch.isfinite(z) & (z < 60) & (pts[..., 2] > c[2, 3] - self.eye + 0.3)
+        if own is not None:
+            solid &= own[s // 2::s, s // 2::s]
+        backed = known & (torch.log(was.clamp(min=0.05) / z.clamp(min=0.05)).abs() < 0.25)
+        close = (pts[..., :2] - c[:2, 3]).norm(dim=-1) < 0.35 if indoors else ray.norm(dim=-1) < 1.5     # rooms are small: only what the body would touch
+        out = {"near": float((solid & close & ~backed).float().mean())}
+        fits = [f for f in self.hint.frames if zones is None or f.zone is None or f.zone in zones]
+        far = lambda f: float((f.c2w[:3, 3] - c[:3, 3]).norm())
+        old = [f for f in self.film._ready.values() if (zones is None or f.zone is None or f.zone in zones) and far(f) > 1.0]
+        air = torch.zeros_like(solid)
+        for mem, frames in ((self.hint, sorted(fits, key=far)[:24]), (self.film, sorted(old, key=far)[:8])):
+            every, mem.frames = mem.frames, frames
+            air |= mem.seen_empty(pts, slack=0.25)
+            mem.frames = every
+        return {**out, "empty": float((air & solid & ~backed).float().mean())}
+
+    @staticmethod
+    def bad(d: dict) -> float:
+        """How far over the limits, 0 = fine."""
+        return max(0.0, d["near"] / NEAR - 1, d["empty"] / EMPTY - 1)
+
+    @torch.no_grad()
+    def store(self, rgb, c2w, g, prompt="", state=None, zone=None, force=False, own=None, zones=None, indoors=False, made=None) -> dict | None:
+        """rgb u8: the finished frame at c2w, g: the guide it was drawn from, own: False where people stand. Kept if no stored
+        frame is near this pose and nothing known before speaks against it. made: its depth, if `shape` has run already."""
+        if not force and not self.wanted(c2w, state, zone):
+            return None
+        c = self.hint._t(c2w)
+        z, fit = made or self.shape(rgb, c2w, g)
+        if not force and self.bad(self.doubt(z, c2w, g, zones, own, indoors)) > 0:
+            self.refused += 1
+            return None
         i = self.film.add(rgb, torch.where(torch.isfinite(z), z, SKY).clamp(max=SKY), c, self.K, own, prompt, state, zone)
-        return {"id": i, "off": float(off[same].abs().mean()) if bool(same.any()) else 1.0, **fit}
+        return {"id": i, **fit}
 
 
 def levels(guides, first: bool, low: float = 0.4) -> torch.Tensor:
@@ -241,10 +289,31 @@ class Walker:
         return float(max(film.distance(p, state, zones).min() for p in poses)) if film.frames else 99.0
 
     @torch.no_grad()
-    def step(self, poses, ahead=None, state=None, zone=None, zones=None, allow_sky=True, later=False, over=None) -> tuple[torch.Tensor, dict]:
+    def step(self, poses, ahead=None, state=None, zone=None, zones=None, allow_sky=True, later=False, over=None, tries: int = 2) -> tuple[torch.Tensor, dict]:
+        """One chunk, as `_step` describes. A new place that comes out damaged is drawn once more, because the model carries on
+        from its own last frames: leaving a bad one out of memory is not enough. later=True puts storing off until `settle()`."""
+        R, last, waiting = self.R, self.last, len(self.wait)
+        m = R.mark()
+        for k in range(tries):
+            f, info = self._step(poses, ahead, state, zone, zones, allow_sky, over)
+            if info["recalled"] or len(self.wait) == waiting:
+                break
+            j = self.wait[-1]
+            j["made"] = self.rec.shape(j["rgb"], j["c2w"], j["g"])
+            why = self.rec.doubt(j["made"][0], j["c2w"], j["g"], zones, j["own"], j["indoors"])
+            info = {**info, **why, "tries": k + 1, "bad": self.rec.bad(why)}
+            if info["bad"] == 0 or k + 1 == tries:          # the last try is shown even if it is no better: the model's own memory holds that one
+                break
+            R.back(m)
+            self.last, self.wait = last, self.wait[:waiting]
+        if not info["recalled"]:
+            info["kept"] = self.settle(len(self.wait) - 6) if later else self.settle()          # a frame that is never stored is a place forgotten
+        return f, info
+
+    def _step(self, poses, ahead=None, state=None, zone=None, zones=None, allow_sky=True, over=None) -> tuple[torch.Tensor, dict]:
         """poses: one per frame, 8 (5 the first time). ahead: the next 3 expected poses.
 
-        later=True puts storing off until `settle()`. over(rgb, depth, pose) -> (picture, mask) draws people on a guide; the mask
+        over(rgb, depth, pose) -> (picture, mask) draws people on a guide; the mask
         covers them and their shadows. Those pixels are never stored: the next frame that sees the spot free fills it.
         """
         R, first = self.R, self.R.at == 0
@@ -303,16 +372,15 @@ class Walker:
             f, held = R.draw(look, g[0]["rgb"] if first else None), 0.0
             self.last = f[-5:].float() / 255
         own = lambda k: ~_dilate(folk[k], 16) if k in folk else None    # the model draws people a little wider than the figure
-        jobs = [] if over and not folk else [(f[k].clone(), np.array(poses[k], dtype=np.float32), x, dict(state or {}), zone, own(k)) for k, x in zip(at, g)]
-        self.wait += jobs
-        kept = self.settle(len(self.wait) - 6) if later else self.settle()          # a frame that is never stored is a place forgotten
-        return f, {"recalled": False, "far": far, "passes": len(NEW), "kept": kept, "held": held}
+        self.wait += [] if over and not folk else [
+            dict(rgb=f[k].clone(), c2w=np.array(poses[k], dtype=np.float32), g=x, state=dict(state or {}), zone=zone, own=own(k), zones=zones, indoors=not allow_sky)
+            for k, x in zip(at, g)]
+        return f, {"recalled": False, "far": far, "passes": len(NEW), "kept": 0, "held": held}
 
     def settle(self, most: int = 99) -> int:
         """Store what is waiting, newest first. Call it when there is time to spare."""
         kept = 0
         while self.wait and most > 0:
-            f, p, g, state, zone, own = self.wait.pop()
-            kept += self.rec.store(f, p, g, self.scene, state, zone, own=own) is not None
+            kept += self.rec.store(prompt=self.scene, **self.wait.pop()) is not None
             most -= 1
         return kept

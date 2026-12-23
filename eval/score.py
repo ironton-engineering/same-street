@@ -1,4 +1,4 @@
-"""Score a build, or compare two on the same route. Processor only.
+"""Score a build, or compare two on the same route. The networks use the graphics card; EVAL_DEVICE=cpu turns that off.
 
   neural/.venv/bin/python -m eval.score <capture folder | saved run> [more ...]      a table and eval/out/<name>.json each
   neural/.venv/bin/python -m eval.score --compare <a> <b>                            what changed, and whether it is more than noise
@@ -9,16 +9,14 @@ Three axes, each as good as its WORST measurement: a sharp, smooth street that c
 from __future__ import annotations
 
 import json
-import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")
 import numpy as np
 
 from .capture import Capture, Unfit, same_route, saved
-from .metrics import LPIPS, WORST_PX, Realism, detail, flicker, frozen, lag, motion, revisit, rigid
+from .metrics import DEV, LPIPS, WORST_PX, Realism, detail, flicker, frozen, lag, motion, revisit, rigid
 
 HERE = Path(__file__).resolve().parent; OUT = HERE / "out"
 SHARE, WORST = "mean", "p90"        # shares are averaged; pixels and degrees take the worst tenth, so a fault only in fast turns still shows
@@ -54,7 +52,7 @@ class Meter:
         self.net = LPIPS(); self.real = reference() if (HERE / "reference/bank.npz").exists() else None; self.dino = None
         if realism and self.real is not None:
             import torch
-            self.dino = Realism(); self.bank = torch.from_numpy(self.real["bank"].astype(np.float32))
+            self.dino = Realism(); self.bank = torch.from_numpy(self.real["bank"].astype(np.float32)).to(DEV)
 
     def look(self, frames, at):
         """Realism and detail of single frames -> rows, and the unreal map of each."""

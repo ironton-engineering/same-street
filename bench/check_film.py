@@ -13,15 +13,19 @@ class Tae:
     _enc, _enc_first, _last = {}, True, None
     def encode(self, a, b=None): self.pics = a; return a
     def decode(self, z): return (self.pics * 255).byte()
+    def follow(self, last, lead): pass
 class Fake:                                                                     # draws one flat colour, or hands back the guide
     at, sig, tae = 0, [1], Tae()
     def draw(self, g, first=None): n = 5 if self.at == 0 else 8; self.at += 2; return torch.full((n, 704, 1280, 3), paint["c"], dtype=torch.uint8, device="cuda")
-    def control(self, p): return p
+    def control(self, p, every=4): return p
+    def mark(self): return self.at
+    def back(self, m): self.at = m; self.undone = getattr(self, "undone", 0) + 1
     def step(self, z, c, level): self.at += 2; return z
-lift = lambda rgb, fov, quick=False: {"depth": wall()}
+shape = {"z": None}                                                             # what the depth model says: a wall at 4 m unless set
+lift = lambda rgb, fov, quick=False: {"depth": wall() if shape["z"] is None else shape["z"].clone()}
 with gpu_lock(), torch.no_grad():
     hint = Memory(); hint.add(torch.full((704, 1280, 3), 60, dtype=torch.uint8, device="cuda"), wall(), pose(), K); hint.invalidate(((-1, 3.5, 0), (1, 4.5, 2.4)), "door:1", "closed")
-    R = Fake(); W = Walker(R, Recall(hint, lift, K)); film = lambda: W.rec.film; step = lambda n=8, x=0., **k: W.step([pose(x)] * n, **k)[1]
+    R = Fake(); W = Walker(R, Recall(hint, lift, K), hold=None); film = lambda: W.rec.film; step = lambda n=8, x=0., **k: W.step([pose(x)] * n, **k)[1]
     def ok(name, v): print(("ok   " if v else "FAIL ") + name); assert v
     paint["c"] = 100; a = step(5, state={"door:1": "closed"}, zone="street", zones=("street",)); ok("new place is drawn and stored once", not a["recalled"] and len(film().frames) == 1)
     a = step(state={"door:1": "closed"}, zone="street", zones=("street",)); ok("same place, door closed: recalled, nothing stored", a["recalled"] and len(film().frames) == 1)
@@ -37,5 +41,14 @@ with gpu_lock(), torch.no_grad():
     seen = []; keep = R.step; R.step = lambda z, c, level: (seen.append(level), keep(z, c, level))[1]; a = step(x=6., over=lambda rgb, depth, p: (rgb, who)); ok("a recalled place: people from a high noise level, the rest low", a["recalled"] and abs(float(seen[0][-1, 10, 20]) - .8333) < 1e-3 and float(seen[0][-1, 10, 3]) < .45); R.step = keep
     for k in range(9): step(x=10. + k, later=True)
     ok("the waiting list stays short", len(W.wait) <= 6); W.settle()
+    # Damaged frames: drawn again, and not stored. A real wall close by is fine.
+    post = wall(); post[:, 300:660] = 0.8; g = lambda c, **k: W.rec.guide(c, **k); air = lambda z, c, **k: W.rec.doubt(z, c, g(c), **k)
+    d = air(post, pose()); ok(f"something in the face, in air that was seen through: {d}", d["near"] > .2 and d["empty"] > .2)
+    d = air(wall(), pose()); ok(f"the wall everyone knows: {d}", W.rec.bad(d) == 0)
+    d = W.rec.doubt(wall(0.6), pose(40.), g(pose(40.)), indoors=True); ok(f"a bathroom wall 0.6 m away, never seen before: {d}", W.rec.bad(d) == 0)
+    d = W.rec.doubt(wall(0.2), pose(40.), g(pose(40.)), indoors=True); ok(f"a wall inside the player's own body: {d}", W.rec.bad(d) > 0)
+    shape["z"] = post; n = len(film().frames); R.undone = 0; a = step(x=1.); ok(f"a damaged place is drawn twice and not stored {a}", a["tries"] == 2 and R.undone == 1 and len(film().frames) == n and W.rec.refused > 0); shape["z"] = None
+    a = step(x=1.); ok("a sound one is drawn once and stored", a["tries"] == 1 and len(film().frames) == n + 1)
+    V = Walker(Fake(), Recall(hint, lift, K)); f, a = V.step([pose()] * 5); ok(f"what a station shows sharply is kept, not drawn from noise {a}", a["held"] > .5 and abs(float(f[-1].float().mean()) - 60) < 2)
     with tempfile.TemporaryDirectory() as d:
         film().save(d); b = Film.load(d); W.rec.film = b; g2 = float(W.rec.guide(pose(), state={"door:1": "open"}, zones=("street",))["rgb"][352, 640].mean()) * 255; ok("the same after saving and loading", abs(g2 - 200) < 2 and W.known([pose()], {"door:1": "closed"}, ("street",)) < 0.01)

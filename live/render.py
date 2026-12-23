@@ -104,6 +104,17 @@ class LiveRenderer:
         self.ctx.cache["kv_cache"] = {"enabled": True, "chunk_size": self.n,
                                       "context": {"max_latent_frames": self.window, "sink_latent_frames": self.sink, "rope_mode": "fixed_window"}}
 
+    def mark(self):
+        """Remember this moment, so the next chunk can be drawn again with `back`. Costs nothing: only the counters and small states."""
+        t = self.tae
+        return self.at, self.fast.done if self.fast else None, (dict(t._enc), dict(t._dec), t._enc_first, t._dec_first, t._last), self.first_z
+
+    def back(self, m):
+        """Undo the one chunk drawn since `mark`. Its place in the model's memory is simply written over."""
+        assert self.fast and self.at - m[0] == self.n, "only the last chunk can be undone"
+        self.at, self.fast.done, t, self.first_z = *m[:2], self.tae, m[3]
+        t._enc, t._dec, t._enc_first, t._dec_first, t._last = dict(m[2][0]), dict(m[2][1]), *m[2][2:]
+
     def _tick(self, name, t):
         if self.timed:
             torch.cuda.synchronize()

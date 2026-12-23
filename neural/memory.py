@@ -91,6 +91,7 @@ class Keyframe:
     prompt: str = ""
     state: dict = field(default_factory=dict)
     zone: object = None    # place it was painted in, so a sewer never shows the street through the floor
+    spot: int | None = None     # which panorama it was cut from. Pictures of one spot agree with each other; two spots never quite do
     mesh: tuple | None = None   # (verts Nx3 world, uv Nx2, tris Mx3)
     tex: torch.Tensor | None = None     # f16 1 4 H W: colour + hand-over weight
 
@@ -109,16 +110,17 @@ class Memory:
         self.edits: dict[str, Edit] = {}
         self.sky = Sky(device)
         self._probe: list[torch.Tensor] = []
+        self._only: int | None = None       # while set, only this spot's pictures are looked at
         self._ctx = dr.RasterizeCudaContext(device=device)
 
     def _t(self, x):
         return torch.as_tensor(x, dtype=torch.float32, device=self.device)
 
     # ------------------------------------------------------------------ write
-    def add(self, rgb, depth, c2w, K, own=None, prompt: str = "", state: dict | None = None, zone=None, sky: bool = True) -> int:
+    def add(self, rgb, depth, c2w, K, own=None, prompt: str = "", state: dict | None = None, zone=None, sky: bool = True, spot: int | None = None) -> int:
         own = torch.ones_like(depth, dtype=torch.bool) if own is None else own
         kf = Keyframe(rgb.to(self.device, torch.uint8).clone(), depth.clone(), own.clone(),
-                      self._t(c2w), self._t(K), prompt, dict(state or {}), zone)
+                      self._t(c2w), self._t(K), prompt, dict(state or {}), zone, spot)
         kf.mesh = self._mesh(kf)
         kf.tex = torch.cat([kf.rgb.permute(2, 0, 1).float() / 255, self._weight(kf)[None]])[None].half()
         self.frames.append(kf)
@@ -179,7 +181,7 @@ class Memory:
         Greedy cover on a coarse grid: a cell counts once per keyframe that owns something there, and
         is worth most to whoever sees it sharply. Cost grows with the number kept, not the number stored.
         """
-        pool = [i for i, f in enumerate(self.frames) if zones is None or f.zone is None or f.zone in zones]
+        pool = [i for i, f in enumerate(self.frames) if (zones is None or f.zone is None or f.zone in zones) and (self._only is None or f.spot == self._only)]
         if len(pool) <= limit:
             return pool
         gw, gh, w2c = 40, 22, torch.linalg.inv(c2w)
@@ -223,7 +225,7 @@ class Memory:
         """True for points (H W 3) that lie in space an earlier picture looked straight through."""
         out = torch.zeros(pts.shape[:2], dtype=torch.bool, device=self.device)
         for f in self.frames:
-            if zones is not None and f.zone is not None and f.zone not in zones:
+            if zones is not None and f.zone is not None and f.zone not in zones or self._only is not None and f.spot != self._only:
                 continue
             c = (pts - f.c2w[:3, 3]) @ f.c2w[:3, :3]
             z = c[..., 2]
@@ -245,6 +247,8 @@ class Memory:
         pixels per screen pixel in the worst direction), src i32 keyframe index.
         """
         c2w, K, state = self._t(c2w), self._t(K), state or {}
+        if self._only is None and any(f.spot is not None for f in self.frames):
+            return self._by_spot(c2w, K, h, w, state, allow_sky, zones)
         dev = self.device
         w2c = torch.linalg.inv(c2w)
         proj = torch.zeros(4, 4, device=dev)
@@ -318,9 +322,44 @@ class Memory:
         known = wsum > 0
         rgb = rgb + left[..., None] * acc / wsum.clamp(min=1e-20)[..., None]
         depth = torch.where(known, zbest, torch.nan)
-        # Sky has no depth, so it is recalled by direction, from one dome shared by all pictures.
-        todo = ~known & ~torch.isfinite(zbest)
-        if allow_sky and self.sky.height is not None and self.sky.height - float(c2w[2, 3]) < 2.2 and bool(todo.any()):
+        out = {"rgb": rgb, "depth": depth, "known": known, "sharp": sharp, "src": src}
+        return self._with_sky(out, c2w, K, ~known & ~torch.isfinite(zbest)) if allow_sky else out
+
+    def _by_spot(self, c2w, K, h, w, state, allow_sky, zones, most: int = 3):
+        """The nearest panorama is the picture. The next ones only show what it could not see, and nothing where it saw through:
+        a street mixed from two paintings of itself is torn everywhere they differ."""
+        at = {}
+        for f in self.frames:
+            if f.spot is not None and (zones is None or f.zone is None or f.zone in zones):
+                at.setdefault(f.spot, f.c2w[:3, 3])
+        order = sorted(at, key=lambda s: float((at[s] - c2w[:3, 3]).norm()))[:most]
+        out, rays = None, pixel_rays(K, h, w) @ c2w[:3, :3].T
+        try:
+            for n, s in enumerate(order):
+                self._only = s
+                r = self.render(c2w, K, h, w, state, 10, False, zones)
+                if out is None:
+                    out = r
+                else:
+                    new = r["known"] & ~out["known"]
+                    pts = c2w[:3, 3] + rays * torch.where(new, r["depth"], 1e4)[..., None]
+                    for t in order[:n]:
+                        self._only = t
+                        new &= ~self.seen_empty(pts, zones=zones)
+                    out = {k: torch.where(new[..., None] if v.dim() == 3 else new, r[k], v) for k, v in out.items()}
+                if float(out["known"].float().mean()) > 0.995:
+                    break
+        finally:
+            self._only = None
+        if out is None:
+            z = lambda *a, v=0.0, t=torch.float32: torch.full(a, v, dtype=t, device=self.device)
+            out = {"rgb": z(h, w, 3), "depth": z(h, w, v=torch.nan), "known": z(h, w, v=False, t=torch.bool), "sharp": z(h, w), "src": z(h, w, v=-1, t=torch.int32)}
+        return self._with_sky(out, c2w, K, ~out["known"]) if allow_sky else out
+
+    def _with_sky(self, r, c2w, K, todo):
+        """Sky has no depth, so it is recalled by direction, from one dome shared by all pictures."""
+        (h, w), (rgb, depth, known, sharp, src) = todo.shape, (r[k] for k in ("rgb", "depth", "known", "sharp", "src"))
+        if self.sky.height is not None and self.sky.height - float(c2w[2, 3]) < 2.2 and bool(todo.any()):
             col, there = self.sky.look(pixel_rays(K, h, w) @ c2w[:3, :3].T)
             take = todo & there
             rgb = torch.where(todo[..., None], col, rgb)
@@ -345,7 +384,7 @@ class Memory:
                         np.savez_compressed, out / f"kf_{k:05d}.npz",
                         rgb=f.rgb.cpu().numpy(), depth=f.depth.cpu().numpy(), own=f.own.cpu().numpy(),
                         c2w=f.c2w.cpu().numpy(), K=f.K.cpu().numpy(),
-                        meta=json.dumps({"prompt": f.prompt, "state": f.state, "zone": f.zone}),
+                        meta=json.dumps({"prompt": f.prompt, "state": f.state, "zone": f.zone, "spot": getattr(f, "spot", None)}),
                     ))
                 for future in pending:
                     future.result()
@@ -365,7 +404,7 @@ class Memory:
             d = np.load(p)
             meta = json.loads(str(d["meta"]))
             t = lambda k: torch.from_numpy(d[k]).to(device)
-            mem.add(t("rgb"), t("depth").float(), d["c2w"], d["K"], t("own"), meta["prompt"], meta["state"], meta.get("zone"), sky=not dome.exists())
+            mem.add(t("rgb"), t("depth").float(), d["c2w"], d["K"], t("own"), meta["prompt"], meta["state"], meta.get("zone"), sky=not dome.exists(), spot=meta.get("spot"))
         if dome.exists():
             d = np.load(dome)
             mem.sky.rgb, mem.sky.have = (torch.from_numpy(d[k]).to(device) for k in ("rgb", "have"))
