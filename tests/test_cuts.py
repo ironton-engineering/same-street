@@ -25,7 +25,7 @@ def chunk(cuts, blank=0.0, turn=0.0, who=0.0):
     hold = torch.full((H, W), .9); hold[:, : int(W * blank)] = 0.0
     n = dict(station=0, between=0); seen = {}
     def count(k): n[k] += 1; return pic(hold)
-    rec = types.SimpleNamespace(film=types.SimpleNamespace(frames=[]), doors=[], guide=lambda p, **k: pic(hold), station=lambda p, **k: count("station"), between=lambda p, near: count("between"),
+    rec = types.SimpleNamespace(faint=False, film=types.SimpleNamespace(frames=[]), doors=[], guide=lambda p, **k: pic(hold), station=lambda p, **k: count("station"), between=lambda p, near: count("between"),
                                 side=lambda p, z, s=True: (z, s, []), hint=types.SimpleNamespace(_t=torch.as_tensor))
     tae = types.SimpleNamespace(encode=lambda a, b: torch.zeros(1, 48, 2, 44, 80), decode=lambda z: torch.zeros(8, H, W, 3, dtype=torch.uint8), follow=lambda *a: None)
     R = types.SimpleNamespace(at=8, tae=tae, sig=[1.0], anchor=None, control=lambda p, e=4: None, learn=lambda *a: None)
@@ -47,7 +47,7 @@ assert chunk(["pass"], who=.8333)[0] == 2 and chunk(["pass"], who=.55)[0] == 1, 
 
 K = np.array([[900.0, 0, 640], [0, 900, 352], [0, 0, 1]]); walked = []
 hint = types.SimpleNamespace(_t=lambda x: torch.as_tensor(x, dtype=torch.float32), device="cpu", edits={}, sky=types.SimpleNamespace(height=None), frames=[])
-rec = Recall.__new__(Recall); rec.hint, rec.K, rec.doors, rec.sure, rec.sky_hold, rec.spare = hint, hint._t(K), [], .35, 0.0, True
+rec = Recall.__new__(Recall); rec.hint, rec.K, rec.doors, rec.sure, rec.sky_hold, rec.spare, rec.faint = hint, hint._t(K), [], .35, 0.0, True, False
 rec._film = types.SimpleNamespace(recall=lambda *a: walked.append(1) or dict(rgb=torch.zeros(H, W, 3), depth=torch.full((H, W), torch.nan), known=torch.zeros(H, W, dtype=torch.bool), sharp=torch.zeros(H, W)), closest=lambda *a: [], fits=None, frames=[], edits={})
 def painted(share):
     known = torch.ones(H, W, dtype=torch.bool); known[:, : int(W * share)] = False
@@ -55,4 +55,13 @@ def painted(share):
 rec.painted = painted(0.0); a = rec.guide(np.eye(4), hold=True); assert not walked and float(a["hold"].mean()) > .75
 rec.spare = False; b = rec.guide(np.eye(4), hold=True); assert walked and all(torch.allclose(a[k].float(), b[k].float(), equal_nan=True) for k in ("rgb", "depth", "known", "hold", "seen")), "nothing changes where all is painted"
 walked.clear(); rec.spare, rec.painted = True, painted(.1); rec.guide(np.eye(4), hold=True); assert walked, "what is not painted is looked up in the walked pictures"
-print("cuts ok")
+
+# A shut door 60 cm away: painted, but blurred. The walked picture behind it is what the model made up a moment ago.
+walls = dict(rgb=torch.full((H, W, 3), .4), depth=torch.full((H, W), .6), known=torch.ones(H, W, dtype=torch.bool), sharp=torch.full((H, W), .12), src=torch.zeros(H, W, dtype=torch.int32))
+rec.spare, rec.painted = False, lambda *a, **k: {k: v.clone() for k, v in walls.items()}
+rec._film.recall = lambda *a: dict(rgb=torch.full((H, W, 3), .9), depth=torch.full((H, W), 8.0), known=torch.ones(H, W, dtype=torch.bool), sharp=torch.ones(H, W))
+a = rec.guide(np.eye(4), hold=True); assert float(a["hold"].max()) == 0 and float(a["rgb"].mean()) > .85, "this was the fault: a made-up street in front of the painted door"
+rec.faint = True; b = rec.guide(np.eye(4), hold=True); assert abs(float(b["hold"].mean()) - .3) < 1e-3 and abs(float(b["rgb"].mean()) - .4) < 1e-3 and float(b["depth"].max()) < .7
+walls["depth"] += 5; c = rec.guide(np.eye(4), hold=True); assert float(c["hold"].max()) == 0, "blurred and far away stays free"
+assert float(rec.guide(np.eye(4), hold=True, allow_sky=False)["hold"].min()) > .29, "in a room everything painted keeps its layout"
+print("cuts ok, the shut door stays a door")

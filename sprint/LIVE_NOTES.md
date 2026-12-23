@@ -1,4 +1,4 @@
-# Notes for Live (written 04:06, brought up to date 06:48, December 23)
+# Notes for Live (written 04:06, brought up to date 07:00, December 23)
 
 You are "Live". You own `live/`, `neural/film.py`, `world/` except `world/context_router.py`. Rules: `SPRINT.md`. Rows: 8, 12, 13, 16, 17, 20 in `sprint/BOARD.md`.
 Python: `neural/.venv/bin/python`. Processor only: `CUDA_VISIBLE_DEVICES=` and `PYTHONPATH=$PWD`. The card is shared through `.gpu.lock` (taken by the scripts themselves).
@@ -48,9 +48,14 @@ Python: `neural/.venv/bin/python`. Processor only: `CUDA_VISIBLE_DEVICES=` and `
 - **Painted people** (`live/people_shop.py`, not painted or walked yet): 16 pictures per person, eight sides in two moments of a step, lifted like the cars; `Person.seen` closes and opens the legs to the exact moment. The painter mixes up left and right, so the leading leg is measured from the feet and a wrong one is used as the mirror image. `tests/test_people_shop.py [picture]` checks it on a figure of known pose. A street without a `people/` folder still gets the rough shapes.
 - `/tmp` has a quota and was full once (06:39, my test copy). Copies of streets belong under `live/out/`.
 
+- **Frame rate, what is known without the card:** one pass of the video model takes about 125 ms per chunk of 8 frames, a new place needs two, encoder and decoder about 40 ms more (`COORDINATION.md` lines 148 and 149). That is about 290 of the 534 ms measured in Calder Bend; the rest is painted pictures (three full ones per chunk, up to 30 layers each), depth of the finished frame (62 ms) and checks. 333 ms is the limit for 24 frames/s. `prof=1` prints the exact table (`live/prof.py`).
+- Savings, off until measured: `cut=film` (walked pictures aren't looked at where the painting covers 99%), `cut=look` (the last look ahead is moved over instead of drawn on a straight way), `cut=pass` (one pass where less than 5% is unpainted; the biggest one, about 125 ms, but rough people prevent it, painted ones don't). `run.json` says how often it applies: `nearly_all_painted`, `one_pass`.
+- **Smear at the shop door** (`1223_0629_block4_live_gate2`, second 31): not the doorway, the player pushes against the shut glass door from 0.66 m. The painted front lies right (2 cm off the door's plane), but from so close it counts as too blurred to hold on to, so the model drew all of it from noise and made up a street. `faint=1` keeps the layout of painted surfaces nearer than 2 m, and of all painted surfaces in rooms, which may also help the shop losing its shape on the way out. Checked with stand-ins only (`tests/test_cuts.py`).
+
 ## Next, in this order
-1. 08:45, card needed, about 5 min for four people: `neural/.venv/bin/python -m live.people_shop live/out/streets/<block>_live 4`, look at `people/people.jpg` once, then the 16 m walk with `people=5`. `alive=.42` to `.7` sets how far the video model may change them (default .55), `folk=0` gives the old shapes for comparison. If good: delete `_capsule` and `Walker.pose` from `live/actors.py`, keep the test's own yardstick.
-2. Row 13 again, after Gate 2 passes: `test=off grow=1`.
+1. **When the card is free after test run 1 (08:45), about 15 min:** `live/try_people.sh live/out/streets/block4_live` (my own copy). Paints four people, walks street, shop, bathroom with everything new, then as before. Look at `block4_live/people/people.jpg` and at both `sheet.jpg`, compare `prof.txt`. What is good becomes the default in `live/play.py`. If the people are good: delete `_capsule` and `Walker.pose` from `live/actors.py`. `alive=.42` to `.7` sets how far the model may change them (default .55).
+2. Calder Bend, from the gatekeeper: the shop loses its shape on the way back out (rows 7, 8 of the sheet), the bathroom's opening stands in the middle of the shelves (row 5), 115 s without new frames.
+3. Row 13 again, after Gate 2 passes: `test=off grow=1`.
 
 ## Known faults and what I think causes them
 - Blue rectangle in the sky (14, 15) and torn building looking back (11): the panorama ends of the third place in `exp36b` do not meet. World's commit d1b8ad9 closes the ring; a new street should not have it. The rectangle is a piece of the shared sky dome (`neural/sky.py`) written by another place.

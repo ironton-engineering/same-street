@@ -17,6 +17,7 @@ W A S D to walk, mouse or arrow keys to look, E to use a door, Esc to save and q
    true=0 (new places are no longer held to the painted colours)
    filmed=0 (switches off the phone camera look and the walker's sway, live/lens.py)
    cut=film,look,pass (what a new place may do without, neural/film.py `Walker.cuts`; nothing by default)   prof=1 (where the time of a chunk goes, live/prof.py)
+   faint=1 (painted surfaces right in front of the eye and in rooms keep their layout even where they are blurred, neural/film.py `Recall.faint`)
    folk=0 (rough shapes instead of painted people)   alive=N (noise level painted people start from)
    record=1 (video and camera of every frame, for eval/)
 Every run writes live/out/runs/<time>_<mode>/: frames.jsonl, keys.jsonl (key change -> first frame drawn after it), run.json, sheet.jpg.
@@ -151,7 +152,7 @@ class Street:
         world.film = self.rec.film; self.walled = len(world.film.frames); self.w = Walker(R, self.rec, scene)
         self.air = Air(hint.sky, blows=np.degrees(world.player.yaw) + 70, clouds=6 * WIND, leaves=WIND) if WIND else None
         if self.air: self.rec.sky_hold = 0.55
-        self.w.cuts = set(G.get("cut", "").split(",")) - {""}; self.rec.spare = "film" in self.w.cuts
+        self.w.cuts = set(G.get("cut", "").split(",")) - {""}; self.rec.spare = "film" in self.w.cuts; self.rec.faint = G.get("faint", "0") == "1"
         self.w.true = {"1": "all", "0": False}.get(G.get("true", "1"), G.get("true"))
 
     def step(self, poses, ahead, t, where, zone, inside):

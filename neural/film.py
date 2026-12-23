@@ -260,6 +260,7 @@ class Recall:
         self.eye, self.every, self.refused = eye, every, 0
         self.doors, self._leaves, self._rounds = [], {}, {}
         self.sure = 0.35            # how sharply a painted picture must show something to be held to it
+        self.faint = False          # True: a painted surface right in front of the eye, or in a room, keeps its layout even where it is too blurred to be held to
         self.spare = False          # True: where the painted pictures show a new place whole, the walked ones aren't looked at
         self.sky_hold = 0.0         # how firmly a new place keeps to the shared sky: 0 lets the model make up its own clouds
         self.fov = float(2 * torch.rad2deg(torch.atan(self.K[0, 2] / self.K[0, 0])))
@@ -490,7 +491,7 @@ class Recall:
                 known = known | up
         seen = torch.where(a["known"], a["sharp"], 0.0)
         if hold:
-            over = self._sure(b)
+            over = self._sure(b) | self._close(b, allow_sky) & (b["src"] != -2) if self.faint and "src" in b else self._sure(b)
             rgb, depth = torch.where(over[..., None], b["rgb"], rgb), torch.where(over, b["depth"], depth)
             seen, known = torch.where(over, b["sharp"], seen), known | over
         rgb = fill_holes(rgb, known, depth).clamp(0, 1)
@@ -498,11 +499,17 @@ class Recall:
             sure = self._sure(b) & ~(a["known"]) & moved if b is not None else torch.zeros_like(known)
             return {"rgb": rgb, "seen": seen, "depth": depth, "known": known, "hold": torch.where(sure, b["sharp"], 0.0) if b is not None else torch.zeros_like(seen)}
         if hold:
-            return {"rgb": rgb, "seen": seen, "depth": depth, "known": known, "hold": self._held(b, over), "paint": (b["rgb"], b["known"])}
+            return {"rgb": rgb, "seen": seen, "depth": depth, "known": known, "hold": self._held(b, self._sure(b), allow_sky), "paint": (b["rgb"], b["known"])}
         return {"rgb": rgb, "seen": torch.where(a["known"], a["sharp"], 0.0), "depth": depth, "known": known}
 
-    def _held(self, b, sure) -> torch.Tensor:
-        return torch.where(torch.isinf(b["depth"]), torch.where(b["known"], self.sky_hold, 0.0), torch.where(sure, b["sharp"], 0.0))
+    def _held(self, b, sure, allow_sky=True) -> torch.Tensor:
+        x = torch.where(torch.isinf(b["depth"]), torch.where(b["known"], self.sky_hold, 0.0), torch.where(sure, b["sharp"], 0.0))
+        return torch.where(self._close(b, allow_sky) & (x < FAINT), FAINT, x) if self.faint else x
+
+    @staticmethod
+    def _close(b, allow_sky, near: float = 2.0) -> torch.Tensor:
+        """Painted, but perhaps blurred only because the eye is so close to it. Drawn from noise, a shut door seen from 60 cm became a street."""
+        return b["known"] & torch.isfinite(b["depth"]) & ((b["depth"] < near) | (not allow_sky))
 
     def _sure(self, b) -> torch.Tensor:
         return _dilate(_erode(b["known"] & (b["sharp"] > self.sure), 3), 3) & b["known"]
@@ -512,7 +519,7 @@ class Recall:
         """The painted station alone, for the frames between two guides."""
         zones, allow_sky, doors = self.side(c2w, zones, allow_sky)
         b = self.painted(c2w, h, w, state, allow_sky, zones, doors, limit=8)
-        return {"rgb": fill_holes(b["rgb"], b["known"], b["depth"]).clamp(0, 1), "depth": b["depth"], "hold": self._held(b, self._sure(b))}
+        return {"rgb": fill_holes(b["rgb"], b["known"], b["depth"]).clamp(0, 1), "depth": b["depth"], "hold": self._held(b, self._sure(b), allow_sky)}
 
     @torch.no_grad()
     def between(self, c2w, near) -> dict:
@@ -626,6 +633,7 @@ def levels(guides, first: bool, low: float = 0.4) -> torch.Tensor:
 
 NEW = (1.0, 0.625)          # noise levels for a place nobody has seen
 SURE = 0.4                  # and for one that is recalled
+FAINT = 0.3                 # how sharp a blurred surface counts that keeps its layout (`Recall.faint`); it starts at the level of PEOPLE
 PEOPLE = 0.8333             # and for people drawn into a recalled place
 
 
@@ -741,7 +749,7 @@ class Walker:
         R.sig, look = list(NEW), torch.stack([paint(x, poses[k], k) for x, k in zip(g, at)])
         self._anchor([(x, q, folk.get(k)) for x, q, k in zip(g, look, at)])
         # What a station holds sharply starts from its picture, all else from noise. Only the station is ever copied, never a drawn frame.
-        if self.hold is not None and max(float((x["hold"] > 0.45).float().mean()) for x in g) > 0.02:
+        if self.hold is not None and max(float((x["hold"] > (0.25 if self.rec.faint else 0.45)).float().mean()) for x in g) > 0.02:
             every, need = list(poses) + ahead, range(0 if first or self.last is not None else 3, n + 3)
             full = dict(zip(at, zip(g, look)))
             b = {k: full[k][0] for k in full}
@@ -758,7 +766,7 @@ class Walker:
             z = R.tae.encode(stack(range(n) if first else [3] * 3 + list(range(3, n))), stack(range(n, n + 3)))
             t = torch.nn.functional.avg_pool2d(torch.stack([b[k]["hold"] for k in (range(n) if first else range(3, n))])[:, None], 32)[:, 0]
             t = torch.cat([t[:1], t[1:].unflatten(0, (-1, 4)).amin(1)]) if first else torch.stack([t[0], t[1:].amin(0)])
-            level = torch.where(t > 0.7, self.hold, torch.where(t > 0.4, 0.625, 1.0))
+            level = torch.where(t > 0.7, self.hold, torch.where(t > 0.4, 0.625, torch.where(t > 0.25, PEOPLE, 1.0) if self.rec.faint else 1.0))
             if folk:
                 m = by_patch(torch.stack([torch.stack([folk[k] for k in ks if k in folk]).amax(0) for ks in ([range(1), range(1, 5)] if first else [range(3, 4), range(4, 8)])]), 12)
                 level = torch.where(m > 0, m, level)
