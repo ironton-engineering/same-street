@@ -388,6 +388,7 @@ class Block:
         mem, streets = self.S.im.mem, [s for s in self.placed if any(a.zone_id == s["zone"] for a in self.streets)]
         mem.frames = [f for f in mem.frames if f.spot not in {s["spot"] for s in streets}]
         for s in streets:
+            self.near(s["pos"][:2])
             pic = np.asarray(Image.open(self.out / f"panos/{s['spot']:02d}_{s['name']}.jpg").convert("RGB")).copy()
             new = self.S.put(torch.from_numpy(pic).cuda().float() / 255, s["pos"], s["head"], self.text(s["zone"]), s["zone"])
             for f in mem.frames:
@@ -467,7 +468,7 @@ def main(spec, out, what="all", seed=0, drop=""):
         if (Path(__file__).resolve().parents[1] / "eval/weights/broken.pt").exists():
             from eval.broken import Broken
             judge = Broken().pano
-        L, P = Lifter(), Painter(fast=True)
+        L, P = Lifter(), None if what == "again" else Painter(fast=True)
         say = lambda *a: print(f"[{time.time() - t0:5.0f}s]", *a, flush=True)
         lens = lambda p: L(p)["K"].cpu().numpy()
         S = Spots(None, say, judge)
