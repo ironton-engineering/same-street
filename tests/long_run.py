@@ -26,6 +26,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent; sys.path.insert(0, str(HERE))
 from walk_game import NAMES, PLANS, ROOT, play, xids  # noqa: E402
 
+SLOW = ["taskset", "-c", "16-31", "nice", "-n", "10"] if os.cpu_count() == 32 else ["nice", "-n", "10"]        # the slow half of the processor: the fast half belongs to the game
 RANK = {"not tested": 0, "pass": 1, "fail": 2}
 SHORT = {"walk": ("start,shop:first,start:return,shop:return,rooms:return,doors:return,away:out:.5,start:after.5,until:5", "start:reload,shop:reload,doors:reload")}        # rehearse=1
 
@@ -86,7 +87,7 @@ class Night:
     def tool(self, part, args, minutes):
         """A helper in its own process: if it dies, only its own part is lost."""
         env = dict(os.environ, HF_HUB_OFFLINE="1", **(dict(EVAL_DEVICE="cpu") if self.end or self.card() else {})); log = self.out / f"{part.replace(' ', '_')}.log"
-        try: code = subprocess.run([sys.executable, *args], cwd=ROOT, env=env, stdout=log.open("w"), stderr=subprocess.STDOUT, timeout=60 * minutes).returncode
+        try: code = subprocess.run([*(SLOW if self.end else []), sys.executable, *args], cwd=ROOT, env=env, stdout=log.open("w"), stderr=subprocess.STDOUT, timeout=60 * minutes).returncode
         except subprocess.TimeoutExpired: code = f"stopped after {minutes} minutes"
         self.say(part, "done" if code == 0 else f"FAILED ({code}), read {log.name}"); return code == 0
 
@@ -101,7 +102,7 @@ class Night:
         """A report made beside the game, on the processor. A second one for the same walk takes the place of the first."""
         if name in self.jobs and self.jobs[name][0].poll() is None: self.jobs[name][0].kill(); self.jobs[name][0].wait()
         log = (self.out / f"{name.replace(' ', '_')}.log").open("w"); (d / "report.json").unlink(missing_ok=True); card = part_is_last and not self.card() and self.nobody_waits()
-        self.jobs[name] = subprocess.Popen(["nice", "-n", "10", sys.executable, "tests/walk_game.py", f"judge={d}"], cwd=ROOT, env=dict(os.environ, HF_HUB_OFFLINE="1", EVAL_DEVICE="cuda" if card else "cpu", EVAL_THREADS="10", **({"EVAL_SHORT": "1"} if part_is_last else {})), stdout=log, stderr=subprocess.STDOUT), d; self.say(name, f"started on the {'card' if card else 'processor'}")
+        self.jobs[name] = subprocess.Popen([*SLOW, sys.executable, "tests/walk_game.py", f"judge={d}"], cwd=ROOT, env=dict(os.environ, HF_HUB_OFFLINE="1", EVAL_DEVICE="cuda" if card else "cpu", EVAL_THREADS=str(len(os.sched_getaffinity(0)) // 2 or 1), **({"EVAL_SHORT": "1"} if part_is_last else {})), stdout=log, stderr=subprocess.STDOUT), d; self.say(name, f"started on the {'card' if card else 'processor'}")
 
     def judge(self, part):
         d, name = self.out / part, f"judge {part}"
@@ -116,7 +117,7 @@ class Night:
 
     def beside(self):
         """While the second district plays: the report over the walk with its reload, and the clips."""
-        if self.end and (self.out / "walk/play/frames.f64").exists(): self.start("judge walk", self.out / "walk"); self.clipping = threading.Thread(target=self.vote, daemon=True); self.clipping.start()
+        if self.end and (self.out / "walk/play/frames.f64").exists(): self.start("judge walk", self.out / "walk"); self.clipping = threading.Thread(target=self.clips_after, args=(self.jobs["judge walk"][0],), daemon=True); self.clipping.start()
 
     def run(self):
         parts = dict(walk=lambda: self.walk("walk", "walk", 100, self.street), again=self.again, beside=self.beside, second=self.second, vote=self.vote, clips=self.clips_ready, **{f"judge {p}": lambda p=p: self.judge(p) for p in ("walk", "second", "again")})
@@ -128,6 +129,8 @@ class Night:
             try: self.report()                                              # after every part: whatever happens later, there is a report
             except Exception: traceback.print_exc(); self.say("report", "FAILED, read the log")
         self.say("end", f"{(time.time() - self.t0) / 60:.0f} minutes. Report: {self.out / 'report.md'}")
+
+    def clips_after(self, job): job.wait(); self.vote()          # one thing at a time beside the game
 
     def clips_ready(self):
         if hasattr(self, "clipping"): self.clipping.join(max(5, 60 * self.left()))
