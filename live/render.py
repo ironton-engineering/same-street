@@ -75,10 +75,13 @@ class LiveRenderer:
         self.fast = None
         self.dino = create_checkpoint_dinov3_encoder(str(WEIGHTS / "vision-encoder/backbone"), str(WEIGHTS / "vision-encoder/projection.safetensors"))
         self.t: dict[str, list[float]] = {}
+        self.anchor = None          # (colours n 3 h w, weight n 1 h w): what the next chunk's broad colours should be, one per latent
 
     def to_gpu(self):
         self.dit.to("cuda", torch.bfloat16).requires_grad_(False)
         self.dino.to("cuda")
+        c = Path(__file__).resolve().parent / "colour.pt"
+        self.colour = {k: v.to("cuda") for k, v in torch.load(c).items()} if c.exists() else None
         self.tae, self.look = TAE(), TAE()      # the second one encodes stored pictures without disturbing the walk
         return self
 
@@ -166,6 +169,7 @@ class LiveRenderer:
                 clean = z_mem[:, :, :1] if self.first_z is None else self.first_z.to(z_mem)
                 x[:, :, :1], t[:, 0] = clean, 0
             out = x - sig * self._forward(x, t if self.at == 0 else t[:, 0], ctrl, keep=self.commit == "step" and k == len(self.sig) - 1)
+            out = self._true(out)
             if self.at == 0:
                 out[:, :, :1] = clean
         t0 = self._tick("denoise", t0)
@@ -174,6 +178,20 @@ class LiveRenderer:
             self._tick("commit", t0)
         self.at += n
         return out
+
+    def _true(self, z, broad: int = 9, most: float = 0.2):
+        """Push the broad colours of a half finished chunk towards `anchor`. The model copies its own last frames, so without
+        this a road gets a little whiter with every chunk. Only smooth changes, nothing the size of an object."""
+        if self.anchor is None or self.colour is None:
+            return z
+        want, w = self.anchor
+        read, push = self.colour["read"], self.colour["push"]
+        now = torch.einsum("cnhw,cd->ndhw", z[0].float(), read[:48]) + read[48][None, :, None, None]
+        soft = lambda x: torch.nn.functional.avg_pool2d(torch.nn.functional.avg_pool2d(x, 2 * broad + 1, 1, broad), 2 * broad + 1, 1, broad)
+        have = soft(w)
+        d = soft((want - now) * w) / have.clamp(min=1e-3) * (have * 4).clamp(0, 1)
+        self.off = float((d.abs().mean(1) * w[:, 0]).sum() / w.sum().clamp(min=1))
+        return z + torch.einsum("ndhw,dc->cnhw", d.clamp(-most, most), push)[None].to(z.dtype)
 
     def _step_by_patch(self, z, ctrl, level):
         noise = lambda: torch.randn(z.shape, generator=self.gen, device=z.device)
@@ -190,6 +208,7 @@ class LiveRenderer:
         for k in range(len(self.sig)):
             last = k == len(self.sig) - 1
             guess = x - wide(now) * self._forward(x, now.reshape(1, -1) * 1000, ctrl, keep=last and self.commit == "step")
+            guess = self._true(guess)
             if last:
                 break
             to = level.clamp(max=self.sig[k + 1])

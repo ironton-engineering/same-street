@@ -373,7 +373,7 @@ class Recall:
             sure = self._sure(b) & ~(a["known"]) & moved if b is not None else torch.zeros_like(known)
             return {"rgb": rgb, "seen": seen, "depth": depth, "known": known, "hold": torch.where(sure, b["sharp"], 0.0) if b is not None else torch.zeros_like(seen)}
         if hold:
-            return {"rgb": rgb, "seen": seen, "depth": depth, "known": known, "hold": self._held(b, over)}
+            return {"rgb": rgb, "seen": seen, "depth": depth, "known": known, "hold": self._held(b, over), "paint": (b["rgb"], b["known"])}
         return {"rgb": rgb, "seen": torch.where(a["known"], a["sharp"], 0.0), "depth": depth, "known": known}
 
     def _held(self, b, sure) -> torch.Tensor:
@@ -482,6 +482,7 @@ class Walker:
         """hold: noise level for what a painted station shows sharply in a new place. None draws all of it from noise."""
         self.hold, self.R, self.rec, self.scene, self.near, self.wait = hold, R, rec, scene, near, []
         self.last = None            # the last frames shown, when the encoder hasn't followed them
+        self.true = True            # hold new places to the painted colours
         self.air = None             # air(rgb, depth, pose) -> rgb: wind in the clouds and leaves of what the model starts from
 
     def known(self, poses, state=None, zones=None) -> float:
@@ -562,6 +563,7 @@ class Walker:
         n, at = len(poses), list(range(0, len(poses), 4) if first else range(3, len(poses), 4))
         g = [self.rec.guide(poses[k], hold=self.hold is not None, **kw) for k in at]
         R.sig, look = list(NEW), torch.stack([paint(x, poses[k], k) for x, k in zip(g, at)])
+        self._anchor([(x, q, folk.get(k)) for x, q, k in zip(g, look, at)])
         # What a station holds sharply starts from its picture, all else from noise. Only the station is ever copied, never a drawn frame.
         if self.hold is not None and max(float((x["hold"] > 0.45).float().mean()) for x in g) > 0.02:
             every, need = list(poses) + ahead, range(0 if first or self.last is not None else 3, n + 3)
@@ -583,8 +585,24 @@ class Walker:
         else:
             f, held = R.draw(look, g[0]["rgb"] if first else None), 0.0
             self.last = f[-5:].float() / 255
+        R.anchor = None
         self._keep(list(zip(at, g)), f, poses, folk, state, zone, zones, allow_sky, over)
         return f, {"recalled": False, "far": far, "passes": len(NEW), "kept": 0, "held": held}
+
+    def _anchor(self, shown):
+        """The painted pictures' broad colours, for the model to keep to in a new place. shown: [(guide, picture given, where people are)]"""
+        if not self.true or any("paint" not in g for g, *_ in shown):
+            return
+        small = lambda x: torch.nn.functional.avg_pool2d(x[None], 16)[0]
+        want, w = [], []
+        for g, pic, folk in shown:
+            rgb, known = g["paint"]
+            sky = torch.isinf(g["depth"])
+            m = (known | sky) & ~folk if folk is not None else known | sky
+            m = m.float()[None]
+            k = small(m)
+            want.append(small(torch.where(sky[..., None], pic, rgb).permute(2, 0, 1) * m) / k.clamp(min=1e-3)); w.append(k * (k > 0.5))
+        self.R.anchor = torch.stack(want), torch.stack(w)
 
     def _keep(self, pairs, f, poses, folk, state, zone, zones, allow_sky, over):
         """Line up finished frames for storing. Not those with a door still moving, nor those from the other side of the door just passed."""

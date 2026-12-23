@@ -12,6 +12,7 @@ W A S D to walk, mouse or arrow keys to look, E to use a door, Esc to save and q
    grow=1 (places beyond what was painted are painted while you walk towards them, live/beyond.py)
    scout=1 (no window: the engine walks its own block and rooms, checks and remembers every frame, and saves; live/scout.py. scout=rooms or streets: only those)
    wind=N (0 = clouds and leaves stand still, 1 = a sea breeze, live/weather.py)
+   true=0 (new places are no longer held to the painted colours)
    filmed=0 (switches off the phone camera look and the walker's sway, live/lens.py)
    record=1 (video and camera of every frame, for eval/)
 Every run writes live/out/runs/<time>_<mode>/: frames.jsonl, keys.jsonl (key change -> first frame drawn after it), run.json, sheet.jpg.
@@ -139,6 +140,7 @@ class Street:
         world.film = self.rec.film; self.walled = len(world.film.frames); self.w = Walker(R, self.rec, scene)
         self.air = Air(hint.sky, blows=np.degrees(world.player.yaw) + 70, clouds=6 * WIND, leaves=WIND) if WIND else None
         if self.air: self.rec.sky_hold = 0.55
+        self.w.true = G.get("true", "1") == "1"
 
     def step(self, poses, ahead, t, where, zone, inside):
         when = {id(p): t + i / FPS for i, p in enumerate(poses + ahead)}
@@ -168,7 +170,7 @@ class Street:
 
 
 beyond = None
-frames, log = deque(), {"make": [], "rest": [], "recalled": [], "doors": [], "zones": [], "redrawn": [], "error": None}; pace = [1 / FPS]
+frames, log = deque(), {"make": [], "rest": [], "recalled": [], "doors": [], "zones": [], "redrawn": [], "off": [], "error": None}; pace = [1 / FPS]
 def work(view, me, texts):
     cost, first, t0, text, swing = 0.3, True, 0.0, None, {}
     try:
@@ -188,6 +190,7 @@ def work(view, me, texts):
                 if MODE == "walk": view.w.scene = text
             o, info = view.step(poses[:m], poses[m:], t0, dict(state=tick["state"], zones=me.w.own_zone_ids(), allow_sky=tick["allow_sky"]), tick["zone_id"], tick["zone_kind"] == "interior")
             o = (LENS(o) if FILMED else o).cpu().numpy(); first = False; t0 += m / FPS
+            log["off"].append(getattr(R, "off", 0.0))
             if info.get("bad") or info.get("tries", 1) > 1: log["redrawn"].append(dict(at=[round(float(v), 2) for v in poses[m - 1][:3, 3]], tries=info["tries"], still_bad=round(info["bad"], 2), near=round(info["near"], 3), empty=round(info["empty"], 3), picture=o[-1][::2, ::2].copy()))
             frames.extend((f, change, c, info.get("recalled")) for f, c in zip(o, poses)); dt = time.perf_counter() - t; log["make"].append(dt / m); log["recalled"].append(bool(info.get("recalled")))
             t = time.perf_counter(); view.rest(0); log["rest"].append((time.perf_counter() - t) / m)
@@ -290,7 +293,7 @@ with gpu_lock():
     el = time.perf_counter() - t0; summary = tel.close(); keylog.close(); pygame.quit(); d = np.array(delay or [0]); mk, rs, rc = np.array(log["make"][5:]) * 1000 * 4 * n, np.array(log["rest"][5:]) * 1000 * 4 * n, np.array(log["recalled"][5:], bool)
     res = dict(mode=MODE, street=str(street.relative_to(ROOT)) if street.is_relative_to(ROOT) else str(street), people=crowd, cars=cars, fps_shown=round(shown / el, 2), times_dry=late, seconds_dry=round(dry, 2), key_changes=len(delay), key_changes_skipped=lost, key_ms_mean=round(d.mean()), key_ms_worst=round(d.max()),
                chunk_ms_recalled=round(float(np.median(mk[rc]))) if rc.any() else None, chunk_ms_new=round(float(np.median(mk[~rc]))) if (~rc).any() else None, store_ms=round(float(np.median(rs))), recalled=round(float(rc.mean()), 2),
-               pictures=len(world.film.frames) if MODE == "walk" else None, waiting=len(view.w.wait) if MODE == "walk" else None, doors=log["doors"], zones=log["zones"], new_chunks=int((~rc).sum()), redrawn=[{k: v for k, v in r.items() if k != "picture"} for r in log["redrawn"]], missed=quick.missed if SCOUT else None, painted_on_the_way=beyond.made if beyond else None, beyond_error=beyond.error if beyond else None, end=[round(float(v), 2) for v in me.p.pos], peak_gib=round(torch.cuda.max_memory_allocated() / 2**30, 1), error=repr(log["error"]) if log["error"] else None)
+               pictures=len(world.film.frames) if MODE == "walk" else None, waiting=len(view.w.wait) if MODE == "walk" else None, doors=log["doors"], zones=log["zones"], new_chunks=int((~rc).sum()), colour_off=[round(float(np.mean(q)), 3) for q in np.array_split(np.array(log["off"] or [0.0]), min(8, max(1, len(log["off"]))))], redrawn=[{k: v for k, v in r.items() if k != "picture"} for r in log["redrawn"]], missed=quick.missed if SCOUT else None, painted_on_the_way=beyond.made if beyond else None, beyond_error=beyond.error if beyond else None, end=[round(float(v), 2) for v in me.p.pos], peak_gib=round(torch.cuda.max_memory_allocated() / 2**30, 1), error=repr(log["error"]) if log["error"] else None)
     if save and not log["error"]:
         while view.rest(1): pass
         t = time.perf_counter(); save.parent.mkdir(parents=True, exist_ok=True); world.save(save, film=view.rec.film); res["save_s"] = round(time.perf_counter() - t, 1); print(f"saved to {save}")
