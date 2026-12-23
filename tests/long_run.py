@@ -105,7 +105,7 @@ class Night:
         size = {p: (self.out / p / "play/frames.f64").stat().st_size for p in ("walk", "again") if (self.out / p / "play/frames.f64").exists()}
         if not size: return self.note("vote", "not run", "there is no film")
         ok = self.tool("vote", ["-m", "eval.vote", "make", str(self.out / max(size, key=size.get)), f"out={self.out / 'vote'}"], 30); self.clips = json.loads((self.out / "vote/key.json").read_text())["clips"] if ok else []
-        self.note("vote", "finished" if ok else "FAILED", f"{sum(c['kind'] != 'real' for c in self.clips)} clips of the game and {sum(c['kind'] == 'real' for c in self.clips)} of real streets, ready to put online: vote/page")
+        self.note("vote", "finished" if ok else "FAILED", f"{sum(c['kind'] != 'real' for c in self.clips)} clips of the game and {sum(c['kind'] == 'real' for c in self.clips)} of real streets, ready to put online: vote/page" if ok else "read vote.log")
 
     def report(self):
         v = {k: ("not tested", []) for k in NAMES}
