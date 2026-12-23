@@ -1,6 +1,6 @@
 """A walkable block, made from a district's text and pictures. No district has code of its own.
 
-  neural/.venv/bin/python -m neural.block <spec folder> <out folder> [rooms|street|block|all|again]
+  neural/.venv/bin/python -m neural.block <spec folder> <out folder> [rooms|street|block|all|again] [first seed]
 
 Every street starts from one fresh spot, from its own reference picture if there is one. The streets grow from there in steps of 7 to 8 m, and
 the places that lie furthest from anything fresh are painted last, so they are seen from two sides. Rooms stand behind the doors found
@@ -47,6 +47,7 @@ class Block:
     def __init__(self, spec, out, spots: Spots, say=print):
         from world.compiler import parse_district_ir_from_prose
         from world.context_router import ContextRouter
+        self.seed = 0                                                       # the first of the tries for a fresh street
         self.spec, self.out, self.S, self.say = Path(spec), Path(out), spots, say
         self.router, self.ir = ContextRouter.from_spec(self.spec), parse_district_ir_from_prose(self.spec)
         self.streets = [a for a in self.router.anchors if a.kind == "street"][:4]
@@ -73,7 +74,14 @@ class Block:
         a, m = self.zones[zone], self.zones[zone].visual_meta
         if zone in self.refs and not corner:                                # a picture says most of it. Told more, the painter puts the picture's street on a cellar
             under = re.sub(r"^Standing (in the middle of|on) (an? )?", "", m["underfoot"]).rstrip(".")
-            return (f"A wide {under}, seen from eye height in the middle of the road. Along its pavements stand {m['buildings']}. "
+            path = re.match(r"(.+) along an? (?:narrow )?(street|lane)$", under)
+            under = f"A {path[2]} with {path[1]}, seen from eye height in the middle of it" if path else f"A wide {under}, seen from eye height in the middle of the road"
+            edge = self.router.boundary_visuals.get(m.get("on_boundary_edge") or "", {}).get("full_visual")
+            # its picture looks north, so west is the left half of the panorama
+            half = ("left", "right") if m.get("on_boundary_edge") == "west" else ("right", "left")
+            beside = (f"The whole {half[0]} half of the panorama is open to {edge}: no buildings there on this side of it. In the {half[1]} half of the panorama stand {m['buildings']}. "
+                      if edge else f"Along its pavements stand {m['buildings']}. ")
+            return (f"{under}. {beside}"
                     f"{self.router.outdoor_lighting} The street is quiet and empty.")
         t = self.router.route(room_id=None, pos_xyz=a.center_xyz, yaw=0.0, action_intent="")["prompt_station"]
         shop = next((b.facade_caption for b in self.ir.enterable_buildings if a.kind == "street" and b.street_index == self.streets.index(a) and zone not in self.refs), "")
@@ -121,7 +129,7 @@ class Block:
     def fresh(self, i: int, photo) -> dict:
         a = self.streets[i]
         head = (90.0 if self.flat[i] else 90.0) if photo is not None else (0.0 if self.flat[i] else 90.0)
-        o = self.S.first(photo, (0.0, 0.0, EYE), head, self.text(a.zone_id), seeds=range(4), zone=a.zone_id, place=self.corner_or_middle(i, head))
+        o = self.S.first(photo, (0.0, 0.0, EYE), head, self.text(a.zone_id), seeds=range(self.seed, self.seed + 4), zone=a.zone_id, place=self.corner_or_middle(i, head))
         self.note(o, a.zone_id, f"street{i + 1}")
         # what stands near changes quickly as one walks past it: one and a half times its distance is as far as one picture reaches
         near = float(np.percentile(self.S.sight(o["pano"], o["pos"], o["head"], 10.0), 15))
@@ -383,7 +391,7 @@ class Block:
         Image.fromarray((torch.cat(rows) * 255 + 0.5).clamp(0, 255).byte().cpu().numpy()).save(self.out / name, quality=88)
 
 
-def main(spec, out, what="all"):
+def main(spec, out, what="all", seed=0):
     from PIL import Image
     from live.gpu import gpu_lock
     from .imagine import Imaginer, Painter
@@ -400,6 +408,7 @@ def main(spec, out, what="all"):
         lens = lambda p: L(p)["K"].cpu().numpy()
         S = Spots(None, say, judge)
         B = Block(spec, out, S, say)
+        B.seed = int(seed)
         say("pictures:", {B.zones[z].slug: p.name for z, p in B.refs.items()})
         photos = {z: load(p) for z, p in B.refs.items()}
         first = B.streets[0].zone_id

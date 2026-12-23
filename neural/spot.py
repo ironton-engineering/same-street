@@ -24,7 +24,7 @@ INSIDE = ("The camera stands inside one small closed room, with its own walls, f
 ENTRANCE = ("Behind the camera is the front of the shop: a shut glass entrance door between large display windows, with daylight and the street outside. ")
 PRIVATE = ("There are no windows. Behind the camera is one plain shut wooden door. ")
 ROOMY = ("The room is about three metres wide and long, and it is seen from the eye height of a standing adult. ")
-FRONT = ("This is a 360 degree indoor panorama of a shop. Its middle shows the wall at the front of the shop. Put the shop's street entrance there: one shut "
+FRONT = ("Complete this 360 degree indoor panorama of a shop. Replace the flat grey area in the middle with the front of the shop: its street entrance, one shut "
          "glass door in a painted metal frame, two metres high, its foot on the floor, with a display window beside it; daylight and the street outside show through the "
          "glass. Keep everything else in the picture exactly the same. ")
 GLASS = ("This is a 360 degree street panorama. Its middle shows the entrance of a shop. Shut the entrance: one closed glass door in its painted frame fills the whole "
@@ -316,7 +316,8 @@ class Spots:
                 keep = Memory(); keep.add(pic, torch.full(pic.shape[:2], 10.0, device="cuda"), c2w, im.K, sky=False)
                 return seen_from(keep, pos, head, H, W, TALL)[:2]
             img, known = spread(photo, PH, PW)
-            loose = _dilate(torch.isinf(z), 6)                              # its sky and its people aren't held on to
+            loose = _dilate(torch.isinf(z), 6)                              # its sky and its people aren't held on to; water far off has no distance either
+            loose &= (im.mem._t(c2w)[2, :3] * pixel_rays(im.mem._t(im.K), *z.shape)).sum(-1) > 0.02
             for d in self.detector().detect(photo, queries=["person"], max_side=1280):
                 if "person" in d["label"].lower() and d["score"] > 0.25:
                     x0, y0, x1, y1 = (int(v) for v in d["box_xyxy"])
@@ -374,14 +375,15 @@ class Spots:
         off[:, n[:, 1].abs() > 0.3] = 9.0                                              # upright planes only
         return float((off < 0.02).float().mean(0).max())
 
-    def repaint(self, pano, prompt: str, half: float, tall: float, far: float, seed: int = 0):
-        """Paint the middle of a panorama again and hold the rest: `half` metres to each side and up to `tall` metres, on a wall `far` metres ahead."""
+    def repaint(self, pano, prompt: str, half: float, tall: float, far: float, seed: int = 0, blank: bool = False):
+        """Paint the middle of a panorama again and hold the rest: `half` metres to each side and up to `tall` metres, on a wall `far` metres ahead.
+        blank: the painter doesn't see what was there."""
         H, W = pano.shape[:2]
         a, up, down = math.degrees(math.atan(half / far)), math.degrees(math.atan((tall - 1.65) / far)), math.degrees(math.atan(1.65 / far))
         lat, lon = (0.5 - (torch.arange(H, device=pano.device) + 0.5) / H) * TALL, ((torch.arange(W, device=pano.device) + 0.5) / W - 0.5) * 360
         free = ((lat < up + 1.5) & (lat > -down - 1.5))[:, None] & (lon.abs() < a + 1.5)[None]
         self.im.painter.encode([prompt])
-        return redraw(self.im.painter, pano, prompt, start=1.0, seed=seed, win=(60, 180), hold=~free)
+        return redraw(self.im.painter, torch.where(free[..., None], 0.5, pano) if blank else pano, prompt, start=1.0, seed=seed, win=(60, 180), hold=~free)
 
     def detector(self):
         from world.affordances import GroundingDinoDetector
@@ -458,7 +460,7 @@ class Spots:
         if not private and not self.has_door_behind(b, pos, head):
             back = torch.roll(b, PW // 2, 1)                                        # the wall behind the camera comes to the middle
             wide = float(np.clip(np.median(see[[11, 12, 13]]), 0.8, 4.0))
-            back = self.repaint(back, FRONT, 1.1, 2.3, wide, s)
+            back = self.repaint(back, FRONT, 1.1, 2.3, wide, s, blank=True)
             b = torch.roll(back, -(PW // 2), 1)
             self.say(f"front door painted into the wall behind, {wide:.1f} m away: {'seen' if self.has_door_behind(b, pos, head) else 'NOT seen'}")
         if lend is not None and moved:
