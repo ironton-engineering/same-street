@@ -27,7 +27,7 @@ save = Path(how["save"]); save.mkdir(exist_ok=True); (save / "emergent_state.jso
 
 def night(errors=0, ready=True, **how):
     """-> {part: verdict}, {requirement: verdict}"""
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(dir=walk_game.ROOT / "sprint/out") as t:       # /tmp is memory here, and small
         t = Path(t); (t / "s/mem").mkdir(parents=True); (t / "s/mem/kf_0.npz").touch(); (t / "out").mkdir(); (t / "out/commit.txt").write_text("test"); (t / "game.py").write_text(GAME); seen = [0]
         def xids(): seen[0] += 1; return int(errors and seen[0] > errors)
         long_run.xids = walk_game.xids = xids; n = long_run.Night(t / "out", t / "s", t, [f"game={t / 'game.py'}", f"second={t / 's'}", *(f"{k}={v}" for k, v in how.items())]); n.tool = lambda *a: False
