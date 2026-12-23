@@ -55,6 +55,7 @@ class Affordance:
     locked: bool = True
     source_room: int | None = None
     target_room: int | None = None
+    leaf: list | None = None    # the door itself, flat in its wall: [hinge bottom, far bottom, far top, hinge top], world metres
 
     def aabb_tuple(self) -> tuple[list[float], list[float]]:
         return (list(self.aabb_min), list(self.aabb_max))
@@ -173,6 +174,44 @@ class GroundingDinoDetector:
         return dets
 
 
+def _wall_line(depth, conf, c2w, K, box, min_conf) -> tuple[np.ndarray, float] | None:
+    """The upright wall a door sits in, from the depth around its box: (unit normal in XY towards the camera, offset n.p)."""
+    h, w = depth.shape
+    x1, y1, x2, y2 = box
+    bw = x2 - x1
+    ax, bx = max(0, int(x1 - 0.9 * bw)), min(w, int(x2 + 0.9 * bw))
+    ay, by = max(0, int(y1)), min(h, int(y2))
+    yy, xx = np.mgrid[ay:by:4, ax:bx:4]
+    d = depth[ay:by:4, ax:bx:4]
+    ok = np.isfinite(d) & (d > 0.25) & (d < 14.0) & (conf[ay:by:4, ax:bx:4] >= min_conf)
+    d, xx, yy = d[ok], xx[ok] + 0.5, yy[ok] + 0.5
+    if len(d) < 60:
+        return None
+    p = np.stack([(xx - K[0, 2]) / K[0, 0], (yy - K[1, 2]) / K[1, 1], np.ones_like(d)], -1) * d[:, None] @ c2w[:3, :3].T + c2w[:3, 3]
+    p = p[p[:, 2] > c2w[2, 3] - 1.3][:, :2]             # not the ground
+    if len(p) < 60:
+        return None
+    rng, best, eye = np.random.default_rng(0), None, c2w[:2, 3]
+    for _ in range(200):
+        a, b = p[rng.integers(len(p), size=2)]
+        t = b - a
+        if np.hypot(*t) < 0.5:
+            continue
+        n = np.array([t[1], -t[0]]) / np.hypot(*t)
+        near = np.abs((p - a) @ n) < 0.08
+        if best is None or near.sum() > best.sum():
+            best = near
+    if best is None or best.mean() < 0.3:
+        return None
+    q = p[best]
+    n = np.linalg.svd(q - q.mean(0), full_matrices=False)[2][1]
+    n = n if (eye - q.mean(0)) @ n > 0 else -n
+    v = eye - q.mean(0)
+    if v @ n < 0.26 * np.hypot(*v):                     # seen from the side: the fit can't be trusted
+        return None
+    return n, float(q.mean(0) @ n)
+
+
 def lift_detection_to_affordance(
     det: dict[str, Any],
     depth: np.ndarray,
@@ -232,8 +271,12 @@ def lift_detection_to_affordance(
         v_cam = t - center
         vn = float(np.linalg.norm(v_cam))
         normal = (v_cam / vn) if vn > 1e-5 else np.array([0.0, -1.0, 0.0], dtype=np.float32)
+        if _classify_label(det["label"]) == "door":
+            wall = _wall_line(depth, conf, c2w, K, (x1, y1, x2, y2), min_conf)
+            if wall is not None:
+                normal = np.array([*wall[0], 0.0], dtype=np.float32)
 
-    kind = _classify_label(det["label"])
+    kind, leaf = _classify_label(det["label"]), None
     # Sanity check orientation & physical dimensions (filter obvious false positives)
     if kind == "hatch" or abs(float(normal[2])) > 0.72:
         kind = "hatch"
@@ -284,6 +327,19 @@ def lift_detection_to_affordance(
         hy_pos = float(center[1]) + s_min * ty
         hinge_p0 = [hx_pos, hy_pos, float(aabb_min[2])]
         hinge_p1 = [hx_pos, hy_pos, float(aabb_max[2])]
+        # The door itself: the four corners of the box, on the upright plane through the door
+        n2, o2 = np.array([nx, ny]), c2w[:2, 3]
+        off = float(np.median(pts_w[:, :2] @ n2))
+        def on_plane(u, v):
+            r = np.array([(u - cx_k) / fx, (v - cy_k) / fy, 1.0]) @ R.T
+            k = (off - float(o2 @ n2)) / min(float(r[:2] @ n2), -1e-3)
+            return t + r * k
+        ym = 0.5 * (y1 + y2)
+        a, b = on_plane(x1, ym), on_plane(x2, ym)
+        left, right = (a, b) if (a[:2] - b[:2]) @ np.array([tx, ty]) < 0 else (b, a)
+        low = min(on_plane(0.5 * (x1 + x2), y2)[2], float(aabb_min[2]))
+        high = on_plane(0.5 * (x1 + x2), y1)[2]
+        leaf = [[float(q[0]), float(q[1]), float(k)] for q, k in ((left, low), (right, low), (right, high), (left, high))]
         # Pad AABB slightly along normal so invalidation cleanly covers door leaf & recess
         aabb_min = np.minimum(aabb_min, center - np.array([max(half_w, half_t), max(half_w, half_t), half_h]))
         aabb_max = np.maximum(aabb_max, center + np.array([max(half_w, half_t), max(half_w, half_t), half_h]))
@@ -304,6 +360,7 @@ def lift_detection_to_affordance(
         state="closed",
         locked=(kind == "door"),
         source_kf_id=int(kf_id),
+        leaf=leaf,
         caption=f"{det['label']} discovered at ({center[0]:.1f}, {center[1]:.1f}, {center[2]:.1f})",
     )
 
@@ -402,6 +459,8 @@ class AffordanceRegistry:
             if kind_filter is not None and aff.kind != kind_filter:
                 continue
             vec = np.asarray(aff.center, dtype=np.float32) - eye
+            if aff.kind == "door":          # a door is as tall as a person: facing any height of it counts
+                vec[2] = np.sign(vec[2]) * max(0.0, abs(float(vec[2])) - aff.half_extents[2])
             dist = float(np.linalg.norm(vec))
             if dist > max_dist or dist < 1e-4:
                 continue

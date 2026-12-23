@@ -118,7 +118,8 @@ class EmergentWorld:
         self._door_error = None
         self._door_job = self._door_next = self._door_evidence = None
         self.router = router
-        self.occupancy = occupancy
+        self.occupancy = occupancy          # outdoors
+        self.rooms: dict[int, SparseOccupancyField] = {}    # one per room, so goods seen through a shop window don't stand in the shop
         self.memory = memory if memory is not None else EmergentMemoryProjector(device=device, max_retrieve=6)
         self.affordances = affordances or AffordanceRegistry(detector=None)
         self.device = device
@@ -159,6 +160,39 @@ class EmergentWorld:
             player=player,
             device=device,
         )
+
+    def field(self, zone_id: int | None = -1) -> SparseOccupancyField:
+        """Walls and floors of one place. Rooms have their own, everything outdoors shares one; doors belong to all. Default: where the player is."""
+        zone_id = self.player.room_id if zone_id == -1 else zone_id
+        if zone_id is None or not any(a.zone_id == zone_id and a.kind == "interior" for a in self.router.anchors):
+            return self.occupancy
+        if zone_id not in self.rooms:
+            f = self.occupancy
+            self.rooms[zone_id] = SparseOccupancyField(f.voxel_size, f.occ_threshold, f.max_log_odds, f.min_log_odds)
+        self.rooms[zone_id].edits = self.occupancy.edits
+        return self.rooms[zone_id]
+
+    def own_zone_ids(self) -> list[int]:
+        """The place the player is in, without what shows through its doors: one room, or everything outdoors."""
+        if self.player.room_id is not None:
+            return [self.player.room_id]
+        zone = self.tick_state()
+        return [zone["zone_id"]] if zone["zone_kind"] == "subterranean" else sorted(a.zone_id for a in self.router.anchors if a.kind in ("street", "elevated", "emergent"))
+
+    def doorways(self, far: float = 14.0) -> list[dict[str, Any]]:
+        """The doors of the place the player is in: where the leaf is, which way it opens, and what lies behind it."""
+        here, out = self.player.room_id, []
+        for a in self.affordances.items.values():
+            if a.kind != "door" or a.target_room is None or a.leaf is None or here not in (a.source_room, a.target_room):
+                continue
+            if math.dist(a.center[:2], self.player.pos[:2]) > far:
+                continue
+            inside = here == a.target_room
+            beyond = a.source_room if inside else a.target_room
+            n = np.asarray(a.normal[:2], dtype=float)
+            out.append(dict(key=a.state_key, leaf=a.leaf, into=(-n / max(np.hypot(*n), 1e-6)).tolist(), open=a.state == "open", inside=inside,
+                            zones=[beyond] if beyond is not None else [z.zone_id for z in self.router.anchors if z.kind == "street"], sky=beyond is None))
+        return out
 
     def _is_neural_memory(self) -> bool:
         """True when an injected `neural.memory.Memory` (with `.render(...)` / `.add(...)`) is attached."""
@@ -406,6 +440,23 @@ class EmergentWorld:
             door.source_room = source.zone_id if source.kind == "interior" else None
             door.target_room = room.zone_id
             door.locked = False
+            if door.leaf:                                       # the leaf reaches the floor, whatever hid its foot
+                door.leaf[0][2] = door.leaf[1][2] = float(floor)
+
+    def _into_doorway(self, dx, dy) -> tuple[float, float]:
+        """Someone walking at an open door but a little beside it is eased sideways, just far enough to fit through."""
+        x, y, _ = self.player.pos
+        for a in self.affordances.items.values():
+            if a.kind != "door" or a.state != "open" or a.target_room is None or self.player.room_id not in (a.source_room, a.target_room):
+                continue
+            tx, ty = math.cos(a.yaw), math.sin(a.yaw)
+            side, off = (x - a.center[0]) * tx + (y - a.center[1]) * ty, -(x - a.center[0]) * ty + (y - a.center[1]) * tx
+            toward = -(-dx * ty + dy * tx) * math.copysign(1.0, off)
+            over = abs(side) - max(0.0, a.half_extents[0] + 0.06 - self.player.radius)
+            if toward > 0 and abs(off) < a.half_extents[1] + self.player.radius + 0.1 and 0 < over < 0.8:
+                k = -math.copysign(min(over, toward), side)
+                return k * tx, k * ty
+        return 0.0, 0.0
 
     def _cross_door(self, x, y, nx, ny):
         for a in self.affordances.items.values():
@@ -540,7 +591,7 @@ class EmergentWorld:
             own = np.where(self._array(actor), 0, own)
         if own.any():
             self._queue_door_scan(frame, d, own, c, K)
-        stats = self.occupancy.ingest_depth_frame(
+        stats = self.field(frame.zone).ingest_depth_frame(
             d, c, K, confidence=own, stride=8, carve_freespace=False,
             require_confirmation=True, view_group=(frame.zone, tuple(sorted(state.items()))))
         return {"accepted": stats["accepted_pts"] > 0, **stats}
@@ -576,6 +627,8 @@ class EmergentWorld:
             move_y /= mag
         disp_x = move_x * speed * dt
         disp_y = move_y * speed * dt
+        ax, ay = self._into_doorway(disp_x, disp_y)
+        disp_x, disp_y = disp_x + ax, disp_y + ay
         disp_z = inp.vertical * self.CLIMB_SPEED * dt
 
         n_sub = max(1, int(math.ceil(math.hypot(disp_x, disp_y) / 0.12)))
@@ -591,7 +644,7 @@ class EmergentWorld:
                 collided = True
 
         for _ in range(n_sub):
-            nx, ny, hit = self.occupancy.resolve_horizontal_collision(
+            nx, ny, hit = self.field().resolve_horizontal_collision(
                 px + disp_x / n_sub,
                 py + disp_y / n_sub,
                 pz,
@@ -604,7 +657,7 @@ class EmergentWorld:
 
         # Follow crystallized floor depth when walking normally; eye_height=1.65m above floor
         if abs(inp.vertical) < 1e-3:
-            floor_z = self.occupancy.query_floor_height(px, py, pz, radius=pl.radius)
+            floor_z = self.field().query_floor_height(px, py, pz, radius=pl.radius)
             if floor_z is not None:
                 pz = floor_z
 
@@ -657,6 +710,7 @@ class EmergentWorld:
                         "own": zf["own"] if "own" in zf else np.isfinite(zf["depth"]),
                         "c2w": zf["c2w"],
                         "K": zf["K"],
+                        "zone": json.loads(str(zf["meta"])).get("zone") if "meta" in zf else None,
                     })
         elif self._is_neural_memory():
             src_frames = list(self.memory.frames)
@@ -675,7 +729,7 @@ class EmergentWorld:
         for idx, kf in enumerate(src_frames):
             is_dict = isinstance(kf, dict)
             depth = kf["depth"] if is_dict else kf.depth
-            depth_np = depth.detach().cpu().numpy() if isinstance(depth, torch.Tensor) else np.asarray(depth, dtype=np.float32)
+            depth_np = depth.detach().float().cpu().numpy() if isinstance(depth, torch.Tensor) else np.asarray(depth, dtype=np.float32)
             c2w = kf["c2w"] if is_dict else kf.c2w
             c2w_np = (c2w.detach().cpu().numpy() if isinstance(c2w, torch.Tensor) else np.asarray(c2w, dtype=np.float32)).reshape(4, 4)
             K = kf["K"] if is_dict else kf.K
@@ -695,7 +749,7 @@ class EmergentWorld:
                 else:
                     conf_np = np.isfinite(depth_np).astype(np.float32)
 
-            stats = self.occupancy.ingest_depth_frame(
+            stats = self.field(kf.get("zone") if is_dict else getattr(kf, "zone", None)).ingest_depth_frame(
                 depth=depth_np,
                 c2w=c2w_np,
                 K=K_np,
@@ -1088,6 +1142,8 @@ class EmergentWorld:
         film = self.film if film is None else film
         with staged_save(out_dir, allowed=allowed) as p:
             occ_meta, occ_arrs = self.occupancy.serialize()
+            for z, f in self.rooms.items():
+                occ_arrs |= {f"room{z}_{k}": v for k, v in f.serialize()[1].items()}
             state = {
                 "schema": "emergent_world_v0.4",
                 "has_film": film is not None,
@@ -1096,6 +1152,7 @@ class EmergentWorld:
                 "last_intent": self._last_intent,
                 "router": self.router.serialize(),
                 "occupancy": occ_meta,
+                "rooms": sorted(self.rooms),
                 "affordances": self.affordances.serialize(),
             }
             (p / "emergent_state.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
@@ -1132,6 +1189,8 @@ class EmergentWorld:
         router = ContextRouter.deserialize(state["router"])
         with np.load(p / "occupancy.npz") as occ_arrs:
             occupancy = SparseOccupancyField.deserialize(state["occupancy"], occ_arrs)
+            rooms = {z: SparseOccupancyField.deserialize(state["occupancy"], {k: occ_arrs[f"room{z}_{k}"] for k in ("occ_coords", "occ_vals")})
+                     for z in state.get("rooms", [])}
         if memory is not None:
             mem = memory
         elif memory_cls is not None:
@@ -1165,6 +1224,7 @@ class EmergentWorld:
             player=player,
             device=device,
         )
+        w.rooms = rooms
         if state.get("has_film"):
             from neural.film import Film
             w.film = Film.load(p / "film", device=device)
