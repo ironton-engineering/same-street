@@ -167,7 +167,8 @@ class Film(Paged):
 class Door:
     """A door as it is drawn: the opening in the wall, the leaf turned on its hinge, and the place behind it."""
 
-    SWING = 80.0        # degrees a leaf turns when it opens, always into the room
+    SWING = 92.0        # degrees a leaf turns when it opens, always into the room
+    WIDE = 1.25         # metres: a wider door has two leaves
 
     def __init__(self, d: dict, t, turn=None):
         """d: one entry of EmergentWorld.doorways(). turn: id(pose) -> how far the leaf has turned, 0 shut to 1 open, while it moves."""
@@ -178,12 +179,12 @@ class Door:
         n = torch.stack([self.u[1], -self.u[0], a.new_zeros(())])
         self.n = n if float(n @ t([*d["into"], 0.0])) > 0 else -n       # into the room
 
-    def _hit(self, eye, rays, u, n):
+    def _hit(self, eye, rays, u, n, p=None, w=None):
         """Where each ray meets the upright rectangle that starts at the hinge and runs along u: depth, across 0..1, up 0..1, is it on it."""
-        den = rays @ n
-        k = ((self.p - eye) @ n) / torch.where(den.abs() < 1e-5, 1e-5, den)
-        x = eye + rays * k.clamp(-1e4, 1e4)[..., None] - self.p
-        s, v = (x @ u) / self.w, x[..., 2] / self.h
+        p, den = self.p if p is None else p, rays @ n
+        k = ((p - eye) @ n) / torch.where(den.abs() < 1e-5, 1e-5, den)
+        x = eye + rays * k.clamp(-1e4, 1e4)[..., None] - p
+        s, v = (x @ u) / (w or self.w), x[..., 2] / self.h
         return k, s, v, (k > 0.01) & (s >= 0) & (s <= 1) & (v >= 0) & (v <= 1)
 
     def depth(self, eye) -> float:
@@ -199,8 +200,14 @@ class Door:
 
     def leaf(self, eye, rays, turned: float):
         a = np.radians(self.SWING * turned)
-        u = self.u * float(np.cos(a)) + self.n * float(np.sin(a))
-        return self._hit(eye, rays, u, torch.stack([u[1], -u[0], u.new_zeros(())]))
+        def one(way, p, w):
+            u = self.u * float(way * np.cos(a)) + self.n * float(np.sin(a))
+            return self._hit(eye, rays, u, torch.stack([u[1], -u[0], u.new_zeros(())]), p, w)
+        if self.w <= self.WIDE:
+            return one(1, self.p, self.w)
+        (z, s, v, on), (z2, s2, v2, on2) = one(1, self.p, self.w / 2), one(-1, self.p + self.u * self.w, self.w / 2)
+        two = on2 & (~on | (z2 < z))
+        return torch.where(two, z2, z), torch.where(two, 1 - s2 / 2, s / 2), torch.where(two, v2, v), on | on2
 
     def turned(self, pose) -> float:
         return self.turn.get(id(pose), 1.0 if self.open else 0.0)

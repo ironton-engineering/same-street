@@ -51,7 +51,7 @@ def cut_out(pic: torch.Tensor, lift: dict, side: int):
     up = torch.linalg.svd(q[in_] - c)[2][2]
     up = -up if up[1] > 0 else up
     height = (p - c) @ up
-    m = ok & (height > 0.02 * far) & (z < 4 * z[h // 2, w // 2 - 40: w // 2 + 40].median())
+    m = ok & (height > 0.007 * far) & (z < 4 * z[h // 2, w // 2 - 40: w // 2 + 40].median())
     # One piece, the one in the middle.
     import cv2
     _, lab, st, _ = cv2.connectedComponentsWithStats(cv2.morphologyEx(m.cpu().numpy().astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)))
@@ -86,7 +86,7 @@ def cut_out(pic: torch.Tensor, lift: dict, side: int):
     long, wide = 4.3, 1.8
     dx = -long / 2 - lo[0] if side < 90 else long / 2 - hi[0] if side > 90 else -(lo[0] + hi[0]) / 2
     dy = wide / 2 - hi[1] if 0 < side < 180 else -(lo[1] + hi[1]) / 2
-    v = v + torch.stack([dx, dy, v.new_tensor(-0.02 * float(far) * size)])
+    v = v + torch.stack([dx, dy, v.new_tensor(-0.007 * float(far) * size)])
     # Every second pixel becomes a corner of the mesh; no triangle bridges two things at different distances.
     v, col, m, z = v[::2, ::2], pic[::2, ::2].float() / 255, m[::2, ::2], z[::2, ::2]
     idx = torch.arange(m.numel(), device=m.device).view(m.shape)
