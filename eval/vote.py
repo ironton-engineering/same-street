@@ -35,7 +35,7 @@ def game_windows(r, lo, hi, n, draw):
     at, tries = [], 0
     while len(at) < n and tries < 4000:
         tries += 1; s = draw.uniform(lo * 60 + 5, hi * 60 - 10.5); i = np.searchsorted(r.when - r.when[0], s + np.arange(N) / FPS, "right") - 1
-        if i[-1] >= r.n - 1 or indoors[i].any() or np.linalg.norm(np.diff(r.c2w[i, :2, 3], axis=0), axis=1).sum() < 6 or any(abs(s - q) < 10 for q, _ in at): continue
+        if i[-1] >= r.n - 1 or indoors[i].any() or np.linalg.norm(np.diff(r.c2w[i, :2, 3], axis=0), axis=1).max() > .5 or np.linalg.norm(np.diff(r.c2w[i, :2, 3], axis=0), axis=1).sum() < 6 or any(abs(s - q) < 10 for q, _ in at): continue
         at.append((s, i))
     return at
 

@@ -144,12 +144,13 @@ class Pilot:
 
     def go(self, goal, name="", limit=None, exact=True, direct=False):
         """Walk to a point. True on arrival; False, with a line in the log, if the game will not let us."""
-        goal = np.array(goal[:2], float); start = time.time(); limit = limit or 25 + 4 * np.linalg.norm(goal - self.xy()) / 1.4; path, stuck, plans = None, 0, 0
+        goal = np.array(goal[:2], float); start, made = time.time(), self.made; limit = limit or 25 + 4 * np.linalg.norm(goal - self.xy()) / 1.4; path, stuck, plans, lost = None, 0, 0, 0
         while (d := np.linalg.norm(goal - self.xy())) > (.01 if exact else .5):
-            if time.time() - start > limit or plans > (4 if direct else 25): self.say("blocked", goal=goal.tolist(), name=name, short_by_m=round(float(d), 2)); return False
+            if time.time() - start > limit or self.made - made > 90 * 24 or plans > (4 if direct else 25) or lost > 1:      # 90 seconds of play for any one way, and none at all if there is no way on the map
+                self.say("blocked", goal=goal.tolist(), name=name, short_by_m=round(float(d), 2)); return False
             if d < .7: aim = goal
             else:
-                if path is None or stuck > 1: path = [goal] if direct else (yield from self.think(goal)) or [goal]; plans += 1; stuck = 0
+                if path is None or stuck > 1: path = [goal] if direct else (yield from self.think(goal)); plans += 1; stuck = 0; lost += path is None; path = path or [goal]
                 while len(path) > 1 and np.linalg.norm(path[0] - self.xy()) < (.6 if plans < 3 else .15): path.pop(0)       # stuck before: follow the way exactly instead of cutting corners
                 aim = path[0] if np.linalg.norm(path[0] - self.xy()) > .1 else goal
             v = aim - self.xy(); err = wrap(math.degrees(math.atan2(v[1], v[0])) - self.yaw()); near = np.linalg.norm(v)
@@ -255,8 +256,14 @@ class Pilot:
     def travel(self, to, way=0):
         """Along the streets to one of the eight places, the way round that is open. way: 1 or -1 round the ring, 0 the shorter one."""
         pts = self.ring(); at = int(np.argmin([np.linalg.norm(q - self.xy()) for q in pts])); way = way or (1 if (to - at) % 8 < (at - to) % 8 else -1); steps = lambda w: [(at + w * k) % 8 for k in range(1, (to - at) * w % 8 + 1)]; shut = lambda w: any((n - 1 if w > 0 else n) % 8 in self.gaps for n in steps(w))
-        for n in steps(-way if shut(way) and not shut(-way) else way) or [to]:
-            if not (yield from self.go(pts[n], self.RING[n], exact=False)): return False
+        way = -way if shut(way) and not shut(-way) else way; last = None
+        for n in steps(way) or [to]:
+            edge = (n - 1 if way > 0 else n) % 8
+            if n != at and edge in self.gaps: return False
+            if not (yield from self.go(pts[n], self.RING[n], exact=False)):
+                if last is not None: self.gaps.add(edge); self.say("no_way", name=f"from {self.RING[last]} to {self.RING[n]}")
+                return False
+            last = n
         return True
 
     def home(self, way=0):
@@ -280,7 +287,7 @@ class Pilot:
         self.say("away_over", minutes=round((time.time() - start) / 60, 2), wanted=minutes, closest_m=round(closest, 1) if there else None, places_reached=int(there)); yield from self.home(1)
 
     def around(self, visit, rooms=(), first=False):
-        """Once round the block and back from the other side. Where there is no way on, that is noted, and the rest is walked from the other side, so that all of it is seen."""
+        """Once round the block and back from the other side. Where there is no way on, that is noted, the player is put at the next place, and the lap goes on, so that all of it is seen."""
         pts, names, got, shown = self.ring(), self.RING, [], []
         def arrive(k):
             n = names[k]; got.append(k); self.say("waypoint", name=n, ok=True)
@@ -288,25 +295,23 @@ class Pilot:
             elif n in self.places: yield from self.back_to(n, visit)
             for slug, where in rooms:
                 if where == n: yield from self.visit(slug, visit)
-        k = 1
+        def put(k):                                                         # what cannot be walked to is shown all the same, and the lap goes on from there
+            near = sorted((np.array([x, y]) for x in np.arange(-3, 3.1, .5) for y in np.arange(-3, 3.1, .5)), key=np.linalg.norm); spot = next((pts[k] + d for d in near if self.free(*(pts[k] + d), {})), None)
+            if spot is None: self.say("not_reached", place=names[k], visit=visit); return
+            ahead = pts[(k + 1) % 8] - pts[k]; yield from self.put_back(names[k], spot, math.degrees(math.atan2(ahead[1], ahead[0]))); shown.append(k)
+            if first: yield from self.look_round(names[k], visit)
+            elif names[k] in self.places: yield from self.back_to(names[k], visit)
+        quiet, k = visit == "on", 1                                         # laps that only pass the time turn round at a closed street
         while k < 8:
-            if visit == "on" and k - 1 in self.gaps: break                  # tried before
-            here = k if (yield from self.go(pts[k], names[k], exact=False)) else k + 1 if k < 7 and (yield from self.go(pts[k + 1], names[k + 1], exact=False)) else None
-            if here is None: self.gaps.add(k - 1); self.say("no_way", name=f"from {names[k - 1]} to {names[k]}"); break
-            if here > k: self.say("waypoint", name=names[k], ok=False)
-            yield from arrive(here); k = here + 1
-        whole = k == 8; ok = yield from self.home(1 if whole else -1)
-        if not whole:
-            for n in range(7, k - 1, -1):
-                if not (yield from self.go(pts[n], names[n], exact=False)): self.gaps.add(n); self.say("no_way", name=f"from {names[(n + 1) % 8]} to {names[n]}"); break
-                yield from arrive(n)
-            if visit != "on" and not visit.startswith("away"):              # what neither way leads to is shown all the same
-                for n in [n for n in range(1, 8) if n not in got]:
-                    near = sorted((np.array([x, y]) for x in np.arange(-3, 3.1, .5) for y in np.arange(-3, 3.1, .5)), key=np.linalg.norm); spot = next((pts[n] + d for d in near if self.free(*(pts[n] + d), {})), None)
-                    if spot is None: self.say("not_reached", place=names[n], visit=visit); continue
-                    ahead = pts[(n + 1) % 8] - pts[n]; yield from self.put_back(names[n], spot, math.degrees(math.atan2(ahead[1], ahead[0]))); yield from self.look_round(f"{names[n]} (put there)", visit); shown.append(n)
-                    if n < 7 and n + 1 not in got: yield from self.go(pts[n + 1], names[n + 1], exact=False)       # and the street from there
-            yield from self.home()
+            if quiet and k - 1 in self.gaps: break
+            if k - 1 not in self.gaps and (yield from self.go(pts[k], names[k], exact=False)): yield from arrive(k)
+            else:
+                if k - 1 not in self.gaps: self.gaps.add(k - 1); self.say("no_way", name=f"from {names[k - 1]} to {names[k]}")
+                self.say("waypoint", name=names[k], ok=False)
+                if quiet: break
+                yield from put(k)
+            k += 1
+        whole = len(got) == 7; ok = yield from self.home(1 if k == 8 else -1)
         self.say("round_the_block", ok=bool(ok and whole), corners_reached=len(got), of=7, gaps=sorted(self.gaps), put_there=shown); return ok and whole
 
     def _run(self, plan):

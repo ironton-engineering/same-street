@@ -71,6 +71,7 @@ def game(out, plan, options):
 if __name__ == "__main__" and any(a.startswith("save=") for a in sys.argv): game(Path(sys.argv[1]), sys.argv[2], sys.argv[3:])
 elif __name__ == "__main__":
     out = Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True); t = time.time(); w = world(*sys.argv[3:4]); me = Me(w); print(f"world {time.time() - t:.1f} s, doors:", [(a.state_key, a.target_room, [round(v, 1) for v in a.center]) for a in w.affordances.items.values() if not a.locked])
+    import pilot; clock = [time.time()]; pilot.time = SimpleNamespace(time=lambda: clock[0])       # seconds of play, as in the game, not of this processor
     p = Pilot(me, out, sys.argv[2], .12); original, n, t = me.ahead, 0, time.time()
-    while not p.done and n < 40000: p.ahead(original, 8, 3); n += 1
+    while not p.done and n < 40000: p.ahead(original, 8, 3); n += 1; clock[0] += 1 / 3
     print(f"{n} chunks = {n / 3:.0f} s of play, {time.time() - t:.1f} s here, finished: {p.done}")
