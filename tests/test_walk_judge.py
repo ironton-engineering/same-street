@@ -61,7 +61,7 @@ CASES = [("nothing wrong", {}, dict(P1="pass", P2="pass", P3="pass", C1="pass", 
 if __name__ == "__main__":
     import contextlib, io
     wrong = 0
-    for name, how, want in CASES:
+    for name, how, want in CASES[slice(*(int(v) if v else None for v in sys.argv[1].split(":")))] if len(sys.argv) > 1 else CASES:                 # 3:6 = only these
         with tempfile.TemporaryDirectory() as t:
             with contextlib.redirect_stdout(io.StringIO()): got = run(Path(t) / "r", **how)
             off = {k: got[k] for k in want if got[k] != want[k]}; wrong += bool(off); print(("ok   " if not off else "WRONG"), name, off or "")

@@ -101,7 +101,7 @@ class Night:
     def start(self, name, d, part_is_last=False):
         """A report made beside the game, on the processor. A second one for the same walk takes the place of the first."""
         if name in self.jobs and self.jobs[name][0].poll() is None: self.jobs[name][0].kill(); self.jobs[name][0].wait()
-        log = (self.out / f"{name.replace(' ', '_')}.log").open("w"); (d / "report.json").unlink(missing_ok=True); card = part_is_last and not self.card() and self.nobody_waits()
+        log = (self.out / f"{name.replace(' ', '_')}.log").open("w"); (d / "report.json").exists() and (d / "report.json").replace(d / "report_without_reload.json"); card = part_is_last and not self.card() and self.nobody_waits()
         self.jobs[name] = subprocess.Popen([*SLOW, sys.executable, "tests/walk_game.py", f"judge={d}"], cwd=ROOT, env=dict(os.environ, HF_HUB_OFFLINE="1", EVAL_DEVICE="cuda" if card else "cpu", EVAL_THREADS=str(len(os.sched_getaffinity(0)) // 2 or 1), **({"EVAL_SHORT": "1"} if part_is_last else {})), stdout=log, stderr=subprocess.STDOUT), d; self.say(name, f"started on the {'card' if card else 'processor'}")
 
     def judge(self, part):
@@ -113,6 +113,7 @@ class Night:
             p = self.jobs[name][0]
             try: done = p.wait(max(20, 60 * self.left() - 15)) == 0; self.say(name, "done" if done else f"FAILED ({p.returncode}), read {name.replace(' ', '_')}.log")
             except subprocess.TimeoutExpired: p.kill(); done = False; self.note(name, "not finished", "no time left for it")
+        if not done and (d / "report_without_reload.json").exists(): self.reports[part] = json.loads((d / "report_without_reload.json").read_text()); self.note(name, "in part", "this is the report over the first process alone: the one with the reload was not ready")
         if done and (d / "report.json").exists(): self.reports[part] = json.loads((d / "report.json").read_text())
 
     def beside(self):

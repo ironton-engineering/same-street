@@ -282,7 +282,7 @@ class Judge:
             for e in path[::4].tolist() + [path[-1].tolist()]:
                 e = np.array(e); far = float(np.linalg.norm(e))
                 if far > .3 and far > (g := free(e / far)) + max(.35, .15 * g): behind = True
-            line = np.concatenate([np.linspace(s, t, 5) for s, t in zip(path[:-1], path[1:])]); near = q[::7][np.abs(q[::7]).max(1) < 5]; gap = np.linalg.norm(near[:, None] - line[None, ::4], axis=-1) if len(near) else np.full((1, 1), 9.)
+            line = np.concatenate([np.linspace(s, t, 2 + int(np.linalg.norm(t - s) / .05)) for s, t in zip(path[:-1], path[1:])]); near = q[::7][np.abs(q[::7]).max(1) < 5]; gap = np.linalg.norm(near[:, None] - line[None], axis=-1) if len(near) else np.full((1, 1), 9.)
             through = behind and int((gap.min(1) < .15).sum()) >= 5; stopped = walked < (a.get("wanted_m") or b.get("wanted_m") or (2.33 if b["what"] == "closed_door" else 3.27)) - .4; close = float(gap[:, -1].min()) < .8 or b["what"] == "closed_door" and not b["passed"]
             if b["what"] == "closed_door" and b["passed"]: shut.append(b["into"])
             rows.append(dict(place=a["place"], room=a.get("room", "street"), free_m=round(ahead, 2), walked_m=walked, forward_m=round(float(path[-1][1]), 2), nearest_m=round(float(gap[:, -1].min()), 2), through=bool(through), touched=bool(stopped and close and not through), stopped=bool(stopped), door=b["what"] == "closed_door", picture=p))
