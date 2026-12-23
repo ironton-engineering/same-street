@@ -15,11 +15,25 @@ Pilot.patient = True
 from world import EmergentWorld
 
 
-def world(street=ROOT / "live/out/streets/day/mem", spec="specs/coral_mile"):
-    w = EmergentWorld.from_spec(ROOT / spec, device="cpu"); w.hydrate_from_memory(mem_dir=ROOT / street, snap_player_to_first=True)
-    doors = next((f for f in (ROOT / street / "doors.json", ROOT / street / "../doors.json") if f.exists()), None)
-    if doors: w.add_doors(json.loads(doors.read_text())); return w
-    with np.load(ROOT / street / "kf_00000.npz") as d: w.discover_doors(SimpleNamespace(**dict(d), zone=w.tick_state()["zone_id"]))
+def painted(street):
+    """The painted places as the game has them, without the card's renderer."""
+    import shutil, torch
+    torch.set_num_threads(4); frames = []
+    for f in sorted(street.glob("kf_*.npz")):
+        d, k = np.load(f), SimpleNamespace()
+        k.rgb=torch.from_numpy(d["rgb"]); k.depth=torch.from_numpy(d["depth"]).float(); k.c2w=torch.from_numpy(d["c2w"]).float(); k.K=torch.from_numpy(d["K"]).float(); k.own=torch.from_numpy(d["own"]) if "own" in d else torch.ones_like(k.depth,dtype=torch.bool)
+        m=json.loads(str(d["meta"])); k.zone,k.spot,k.state,k.prompt=m.get("zone"),m.get("spot"),m.get("state") or {},m.get("prompt",""); frames.append(k)
+    return SimpleNamespace(frames=frames, edits={}, render=lambda *a, **k: None, invalidate=lambda *a, **k: None, save=lambda to: shutil.copytree(street, to))
+
+
+def world(street=ROOT / "live/out/streets/day/mem", spec="specs/coral_mile", save=None):
+    """As live/play.py builds it (live/check_block.py does the same): walls and floors from the painted places, doors, and how far one gets in a room."""
+    from live.reach import limit
+    street = Path(street); w = EmergentWorld.load(save, device="cpu", memory=painted(street)) if save else EmergentWorld.from_spec(ROOT / spec, device="cpu", memory=painted(street))
+    if not save: w.hydrate_from_memory(snap_player_to_first=True)
+    doors, spots = (next((f for f in (street / n, street.parent / n) if f.exists()), None) for n in ("doors.json", "spots.json"))
+    if doors and not save: w.add_doors(json.loads(doors.read_text()))
+    if spots: limit(w, [(*q["pos"][:2], q["zone"]) for q in json.loads(spots.read_text())])
     return w
 
 
@@ -41,7 +55,7 @@ def game(out, plan, options):
     pilot.Pilot.patient = True
     from neural.memory import look_pose
     g = dict(o.split("=", 1) for o in options); street, save, clock = Path(g["street"]), Path(g["save"]), [time.time()]; pilot.time = SimpleNamespace(time=lambda: clock[0]); pilot.no_network(); out.mkdir(parents=True, exist_ok=True)
-    if (save / "emergent_state.json").exists() and g.get("new") != "1": w = EmergentWorld.load(save, device="cpu")
+    if (save / "emergent_state.json").exists() and g.get("new") != "1": w = world(street / "mem", save=save)
     else: shutil.rmtree(save, ignore_errors=True); w = world(street / "mem", f"specs/{g.get('spec', 'coral_mile')}")
     spots = json.loads((street / "spots.json").read_text()); pano = {s["spot"]: cv2.cvtColor(cv2.resize(cv2.imread(str(next((street / "panos").glob(f"{s['spot']:02d}_*.jpg")))), (4224, 2112)), cv2.COLOR_BGR2RGB) for s in spots}; known = json.loads((out / "places_before.json").read_text()) if (out / "places_before.json").exists() else {}
     (out / "K.json").write_text(json.dumps([[704., 0, 640], [0, 704., 352], [0, 0, 1]])); me, rec = Me(w), pilot.Recorder(out); p = Pilot(me, out, plan, .12, known.get("places")); p.left = known.get("left", {}); original, n = me.ahead, 0; part, _, at = os.environ.get("DRY_CRASH", "").partition(":")

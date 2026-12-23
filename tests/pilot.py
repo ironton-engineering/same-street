@@ -70,7 +70,7 @@ class Pilot:
         self.me, self.w, self.p, self.out, self.mouse = me, me.w, me.p, out, mouse; self.log = (out / "events.jsonl").open("w"); self.made = 0; self.hands = (0, 0, 0, 0)
         self.places = dict(known or {}); rooms = iter(ROOMS)
         self.slug = {a.zone_id: next(rooms, a.slug) if a.kind == "interior" else a.slug for a in self.w.router.anchors}; self.zone = {n: z for z, n in self.slug.items()}        # the same names in every district
-        self.left, self.plan, self.done, self.t0 = {}, self._run(plan), False, time.time(); self.trail, self.gaps, self.street = [], set(), dict(pos=list(self.p.pos), yaw=self.p.yaw, room_id=self.p.room_id) if self.p.room_id is None else None
+        self.left, self.plan, self.done, self.t0 = {}, self._run(plan), False, time.time(); q = [p[:2] for p in self.w.router.street_graph.waypoints_around_block()[1:-1]]; self.lines = [(min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1])) for a, b in zip(q, q[1:] + q[:1])]; self.trail, self.gaps, self.street = [], set(), dict(pos=list(self.p.pos), yaw=self.p.yaw, room_id=self.p.room_id) if self.p.room_id is None else None
 
     # what the player knows
     def xy(self): return np.array(self.p.pos[:2], float)
@@ -98,8 +98,16 @@ class Pilot:
 
     def free(self, x, y, seen):
         k = (round(x / .25), round(y / .25))
-        if k not in seen: nx, ny, hit = self.w.field().resolve_horizontal_collision(k[0] * .25, k[1] * .25, float(self.p.pos[2]), radius=self.p.radius + .04, height=self.p.height); seen[k] = not hit and not any(self.gap(a, np.array(k) * .25) for a in self.doors())
+        if k not in seen: nx, ny, hit = self.w.field().resolve_horizontal_collision(k[0] * .25, k[1] * .25, float(self.p.pos[2]), radius=self.p.radius + .04, height=self.p.height); seen[k] = not hit and not self.pit(*(np.array(k) * .25)) and not any(self.gap(a, np.array(k) * .25) for a in self.doors())
         return seen[k]
+
+    def pit(self, x, y):
+        """Half a metre and more below the street: nobody walks down there."""
+        z = self.street["pos"][2] if self.street else 0.; h = self.w.field().query_floor_height(float(x), float(y), max(float(self.p.pos[2]), z)); return h is not None and h < z - .5
+
+    def aside(self, k):
+        """People walk on the street and leave it only to get somewhere: what a step costs more, by its distance from the middle of the nearest street."""
+        x, y = k[0] * .25, k[1] * .25; far = min(math.hypot(x - min(max(x, x0), x1), y - min(max(y, y0), y1)) for x0, y0, x1, y1 in self.lines); return min(3., .3 * max(0., far - 4))
 
     def route(self, goal, most=40000):
         """Way to the goal around the walls the game knows so far (A* on a 25 cm grid). None if it is walled in."""
@@ -120,7 +128,7 @@ class Pilot:
             for dx in (-1, 0, 1):
                 for dy in (-1, 0, 1):
                     b = (a[0] + dx, a[1] + dy); c = cost[a] + math.hypot(dx, dy)
-                    if (dx or dy) and c < cost.get(b, 1e9) and self.free(b[0] * .25, b[1] * .25, seen) and (c := c + .5 * sum(not self.free((b[0] + i) * .25, (b[1] + j) * .25, seen) for i, j in ((1, 0), (-1, 0), (0, 1), (0, -1)))) < cost.get(b, 1e9): cost[b], back[b] = c, a; heapq.heappush(open_, (c + 1.5 * far(b), b))
+                    if (dx or dy) and c < cost.get(b, 1e9) and self.free(b[0] * .25, b[1] * .25, seen) and (c := c + self.aside(b) + .5 * sum(not self.free((b[0] + i) * .25, (b[1] + j) * .25, seen) for i, j in ((1, 0), (-1, 0), (0, 1), (0, -1)))) < cost.get(b, 1e9): cost[b], back[b] = c, a; heapq.heappush(open_, (c + 1.5 * far(b), b))
         return None
 
     def think(self, goal):
@@ -253,6 +261,7 @@ class Pilot:
 
     def home(self, way=0):
         """Back to the start on foot. If there is no way at all, put back, and that is noted."""
+        if self.p.pos[2] < (self.street["pos"][2] if self.street else 0.) - 1: self.say("sunk", by_m=round(float(-self.p.pos[2]), 2)); yield from self.put_back("under the street"); return False
         ok = self.room() == "street" and ((yield from self.travel(0, way)) or (yield from self.travel(0, -way or 1))) and (yield from self.go(self.places["start"]["pos"], "start"))
         if not ok and self.room() == "street" and (d := float(np.linalg.norm(self.xy() - self.places["start"]["pos"]))) < 1: self.say("nudged", place="start", by_m=round(d, 2)); self.p.pos[:2] = self.places["start"]["pos"]; yield from self.hold(2); return True        # there, but for a hand's width: the pictures must be from the same point
         if not ok: yield from self.put_back("the way home" if self.room() == "street" else self.room())

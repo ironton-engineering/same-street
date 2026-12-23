@@ -247,6 +247,9 @@ class Judge:
             if b["what"] == "closed_door" and b["passed"]: shut.append(b["into"])
         reached = sum(w > f - 1.2 for _, f, w, _ in rows); pic = sheet(self.pics / "walked_into.jpg", [[label(p, f"{a['place']}: free {f:.1f} m, walked {w:.1f} m" + ("  WENT THROUGH" if w > f + max(.35, .15 * f) else ""), 400) for a, f, w, p in (through + rows)[i:i + 4]] for i in range(0, len(through + rows), 4)])
         n = len(through) + len(rows); words = f"{n} tries at walls, doors and furniture, {reached + len(through)} got close enough to touch; went through {len(through)}; closed doors passed: {shut or 'none'}"
+        for k, r in enumerate(self.runs):                       # and the ground: how far below its first height does the eye ever get?
+            low = r.c2w[:, 2, 3] - np.median(r.c2w[:24, 2, 3]); i = int(low.argmin())
+            if low[i] < -1 and k == 0: through.append(None); words += f"; sank {-low[i]:.1f} m into the ground, minute {r.minute(i):.1f}, near ({r.c2w[i, 0, 3]:.0f}, {r.c2w[i, 1, 3]:.0f})"
         self.say("C1", "fail" if through or shut else "pass" if reached >= 6 else "not tested", words, [pic])
 
     def space(self):
@@ -301,7 +304,7 @@ class Judge:
     def write(self, minutes):
         n = {s: sum(v[0] == s for v in self.v.values()) for s in ("pass", "fail", "not tested")}; r = self.runs[0]; rel = lambda p: os.path.relpath(p, self.out)
         lines = [f"# Walk test: {self.out.name}", "", f"**{n['pass']} pass, {n['fail']} fail, {n['not tested']} not tested**, of 17. {minutes:.1f} minutes played, {r.n} frames. Plan: `{r.info.get('plan')}`. Options: `{' '.join(r.info.get('options', []))}`.", "", "A pass here is a pass by the numbers. It is not confirmed until someone has looked at the pictures.", "", "| ID | Requirement | Verdict | Why | Pictures |", "| --- | --- | --- | --- | --- |"]
-        lines += [f"| {k} | {NAMES[k]} | **{v}** | {why} | {' '.join(f'[{Path(p).stem}]({rel(p)})' for p in pics)} |" for k, (v, why, pics) in self.v.items()]; stuck = [e for q in self.runs for e in q.of("blocked", "no_door", "no_way", "cannot_reach", "not_reached", "trapped", "pilot_error")]
+        lines += [f"| {k} | {NAMES[k]} | **{v}** | {why} | {' '.join(f'[{Path(p).stem}]({rel(p)})' for p in pics)} |" for k, (v, why, pics) in self.v.items()]; stuck = [e for q in self.runs for e in q.of("blocked", "no_door", "no_way", "sunk", "cannot_reach", "not_reached", "trapped", "pilot_error")]
         lines += ["", "## Where the player got stuck", ""] + ([f"- minute {self.runs[0].minute(e['frame']):.1f}, at {e['pos']}: {e['what']} {e.get('name') or e.get('into') or e.get('place') or e.get('error') or ''} {'%.1f m short' % e['short_by_m'] if 'short_by_m' in e else ''}" for e in stuck[:40]] or ["Nowhere."])
         (self.out / "report.md").write_text("\n".join(lines) + "\n"); (self.out / "report.json").write_text(json.dumps(dict(verdicts={k: dict(verdict=v, why=w, pictures=[rel(p) for p in ps]) for k, (v, w, ps) in self.v.items()}, minutes=round(minutes, 2), frames=r.n, limits=SAME, elsewhere=self.elsewhere, broken={str(i): round(v[0], 1) for i, v in self.torn.items()}, views=self.rows, things=self.listed, found=self.found, steady=self.steps, brightness_jumps=self.jumps, contrast=self.contrast, stuck=stuck), indent=1, default=float)); print("\n".join(lines)); print(self.out / "report.md"); return self.v
 
