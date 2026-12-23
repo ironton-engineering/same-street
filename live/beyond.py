@@ -9,8 +9,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
+import torch
 
-AHEAD, APART = 7.0, 5.5         # metres: how far ahead to paint, and how close a painted place makes another one pointless
+AHEAD, APART = 10.0, 5.5        # metres: how far ahead to paint (it takes 10 to 20 s beside the game), and how close a painted place makes another one pointless
 
 
 class Beyond:
@@ -20,7 +21,9 @@ class Beyond:
         self.world, self.hint, self.scene, self.say = world, hint, scene, say
         self.spots = Spots(Imaginer(hint, K, 704, 1280, painter=painter, lifter=lifter), lambda *a: None)
         self.at = [tuple(q) for q in {f.spot: tuple(f.c2w[:2, 3].tolist()) for f in hint.frames if f.spot is not None}.values()]
-        self.pool, self.job, self.made, self.error = ThreadPoolExecutor(1, thread_name_prefix="beyond"), None, [], None
+        self.pool, self.job, self.made, self.error, self.was = ThreadPoolExecutor(1, thread_name_prefix="beyond"), None, [], None, None
+        self.failed = 0
+        hint.hot, world.film.hot = 84, 36                               # three places and the frames nearby: the painter needs the room
 
     @staticmethod
     def prompts(scene: str) -> list[str]:
@@ -44,18 +47,20 @@ class Beyond:
                 return q
         return None
 
-    def tend(self, player, moving: bool = True):
+    def tend(self, player):
         """Once per chunk."""
+        here = np.asarray(player.pos[:2], float)
+        way, self.was = here - (here if self.was is None else self.was), here
         if self.job is not None and self.job.done():
             job, self.job = self.job, None
             if job.exception():                                         # a place that could not be painted is drawn from noise, as before
-                self.error = repr(job.exception())
+                self.error, self.failed = repr(job.exception()), self.failed + 1
                 self.say(f"beyond: {self.error}")
             else:
                 self.made.append(job.result())
                 self.say(f"beyond: painted {self.made[-1]}")
-        if self.job is None and self.error is None and player.room_id is None and moving:
-            q = self.wanted(player.pos, player.yaw)
+        if self.job is None and self.failed < 3 and player.room_id is None and np.hypot(*way) > 0.2:
+            q = self.wanted(player.pos, float(np.arctan2(way[1], way[0])))
             if q is not None:
                 self.at.append(tuple(q))
                 zone = self.world.router.route(room_id=None, pos_xyz=[*q, player.pos[2]], yaw=player.yaw)["zone_id"]
@@ -63,6 +68,7 @@ class Beyond:
 
     def _paint(self, q, head, zone, eye):
         t, n = time.time(), len(self.hint.frames)
+        torch.cuda.empty_cache()
         o = self.spots.along((*map(float, q), eye), head, self.scene, seeds=(len(self.at),), zone=zone)
         f = self.world.field(zone)
         for k in self.hint.frames[n:]:

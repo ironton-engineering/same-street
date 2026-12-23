@@ -7,6 +7,7 @@ W A S D to walk, mouse or arrow keys to look, E to use a door, Esc to save and q
   street=folder   painted pictures (kf_*.npz) in it or in its mem/, and, there or one folder up: scene.txt, way.txt (the street's heading), spec.txt, doors.json
   spec=name (folder in specs/)   scene=file   way=degrees   save=folder (walk only; none = don't save)   new=1 (start over; the old save is set aside, not deleted)
   people=N cars=N (0 = none; never indoors; they keep to ways found in the pictures)    test=1 (scripted keys, no window)   secs=N   test=block (fixed route: 16 m down the street, back, and 7 m out again)
+              test=off (28 m down the street, past everything that was painted, and half of it back; with grow=1)
               test=out / again / door (fixed route, same cameras every time: out 7 m, turn, back, turn, out again; `again` starts where `out` ended and does the last three legs, for after a restart;
               `door` walks to the hardware store, opens it with E, goes in, looks round and comes out)
    grow=1 (places beyond what was painted are painted while you walk towards them, live/beyond.py)
@@ -34,7 +35,7 @@ from live.scout import Scout
 from live.weather import Air
 from neural.film import Door, Painted, Recall, Walker
 from neural.lift import Lifter
-from neural.memory import fill_holes, look_pose
+from neural.memory import fill_holes, look_pose, pixel_rays
 from world.context_router import ContextRouter
 from world.emergent import EmergentWorld
 from world.telemetry import TelemetryLogger
@@ -56,9 +57,10 @@ RUN = ROOT / f"live/out/runs/{time.strftime('%Y%m%d_%H%M%S')}_{MODE}"
 R = LiveRenderer(chunk=n, window={1: 9, 2: 8, 3: 9}[n], sink={1: 3, 2: 2, 3: 3}[n], start=[1000.0, 625.0] if MODE == "draw" else 400.0)
 
 
-quit_, FIXED = threading.Event(), G.get("test") in ("block", "out", "again", "door")
+quit_, FIXED = threading.Event(), G.get("test") in ("block", "off", "out", "again", "door")
 HALF, LEG = [(0, -20.0, False)] * 9, [(1, 0.0, False)] * 15                    # half a turn to the right; 15 chunks of 8 frames = 7 m
-ROUTE = {"block": [(0, 0.0, False)] * 2 + LEG * 2 + LEG[:5] + HALF + LEG * 2 + LEG[:5] + HALF + LEG,
+ROUTE = {"off": [(0, 0.0, False)] * 2 + LEG * 4 + HALF + LEG * 2,
+         "block": [(0, 0.0, False)] * 2 + LEG * 2 + LEG[:5] + HALF + LEG * 2 + LEG[:5] + HALF + LEG,
          "out": [(0, 0.0, False)] * 3 + [(0, -16.0, False)] * 2 + LEG + HALF + LEG + HALF + LEG, "again": HALF + LEG + HALF + LEG,
          "door": [(0, 0.0, False)] * 2 + LEG + LEG[:7] + [(0, 0.0, True)] + [(0, 0.0, False)] * 2 + LEG[:5] + [(0, 0.0, False)] * 3 + HALF + [(0, 0.0, False)] * 2 + LEG[:9] + HALF + [(0, 0.0, False)] * 2}
 
@@ -145,8 +147,18 @@ class Street:
     def step(self, poses, ahead, t, where, zone, inside):
         when = {id(p): t + i / FPS for i, p in enumerate(poses + ahead)}
         if self.air: self.w.air = lambda rgb, depth, p: self.air(rgb, depth, p, self.rec.K, when[id(p)])
-        over = (lambda rgb, depth, p: self.folk.over(rgb, depth, p, self.rec.K, when[id(p)], shadows=True)) if self.folk and not inside else None
+        over = (lambda rgb, depth, p: self.folk.over(rgb, depth, p, self.rec.K, when[id(p)], shadows=True)) if self.folk else None
+        if over and inside:                                                    # from a room they are only seen through an open door
+            ways = [d for d in self.rec.doors if d.sky and any(d.turned(p) > 0 for p in poses + ahead)]
+            over = self.through(over, ways) if ways else None
         return self.w.step(poses, ahead=ahead, later=True, zone=zone, over=over, **where)
+
+    def through(self, over, doors):
+        def look(rgb, depth, p):
+            c = self.rec.hint._t(p); rays = pixel_rays(self.rec.K, *depth.shape) @ c[:3, :3].T
+            gap = torch.stack([d.gap(c[:3, 3], rays)[3] for d in doors]).any(0); pic, who = over(rgb, depth, p)
+            return torch.where(gap[..., None], pic, rgb), who & gap
+        return look
 
     def doors(self, poses, swing):
         """What the recorder has to know about the doors here. swing: {key: (poses since it began to move, opening)}"""
@@ -246,7 +258,7 @@ with gpu_lock():
     if SCOUT: quick = Scout(me, places, lambda s: print(s, flush=True), rooms=SCOUT != "streets", streets=SCOUT != "rooms"); me.scout = quick.run()
     if FIXED:
         me.route = list(ROUTE[G["test"]])
-        if G["test"] == "block" and told("way", "way.txt"):                    # face down the street first
+        if G["test"] in ("block", "off") and told("way", "way.txt"):                    # face down the street first
             by = (float(told("way", "way.txt")) - np.degrees(me.p.yaw) + 180) % 360 - 180; k = int(np.ceil(abs(by) / 20)); me.route[2:2] = [(0, by / max(k, 1), False)] * k + [(0, 0.0, False)]
     R.begin(); torch.cuda.reset_peak_memory_stats(); RUN.mkdir(parents=True); tel = TelemetryLogger(RUN / "frames.jsonl", build_tag=f"live_{MODE}{4 * n}"); keylog = (RUN / "keys.jsonl").open("w")
     pygame.init(); win = pygame.display.set_mode((1280, 704), 0 if TEST else pygame.SCALED | pygame.RESIZABLE); pygame.display.set_caption("Same Street")

@@ -32,10 +32,13 @@ class Lens:
         l = (q * self.lum.view(3, 1)).sum(0)
         d, m, b = torch.quantile(l, l.new_tensor([0.05, 0.5, 0.95])).tolist()
         dark, light, bright = self.aim
-        k = min(1.5, max(1.0, (bright - dark) / max(b - d, 0.05)))              # stretch, never squeeze
-        low = max(-0.05, min(0.18, d - dark / k))
-        m = min(0.97, max(0.03, (m - low) * k))
-        bend = min(2.20, max(0.80, 1 + 0.8 * (math.log(light) / math.log(m) - 1)))
+        low, k, bend = 0.0, 1.0, 1.0
+        for _ in range(4):                                              # the bend moves both ends, so they are set together
+            lo, hi = dark ** (1 / bend), bright ** (1 / bend)
+            k = min(1.5, max(1.0, (hi - lo) / max(b - d, 0.05)))        # stretch, never squeeze
+            low = max(-0.05, min(0.18, d - lo / k))
+            v = min(0.97, max(0.03, (m - low) * k))
+            bend = min(1.8, max(0.80, 1 + 0.8 * (math.log(light) / math.log(v) - 1)))
         y = ((q - low) * k).clamp(1e-3, 1) ** bend
         c = float(((y.amax(0) - y.amin(0)) / y.amax(0).clamp(min=1e-2)).mean())
         return low, k, bend, min(1.7, max(0.75, self.colour / max(c, 0.02)))
@@ -50,7 +53,8 @@ class Lens:
             g = lambda s: (lambda k: (k / k.sum()).view(1, 1, 7, 1).expand(3, 1, 7, 1))(torch.exp(-r ** 2 / (2 * s ** 2)))
             self.k, self.wide, self.lum = g(self.soft), g(1.1), x.new_tensor(LUM).view(1, 3, 1, 1)
         x = self._blur(x, self.k)
-        x = x + (self.sharpen * (x - self._blur(x, self.wide))).clamp(-0.10, 0.10)       # phones sharpen what their small lens blurs
+        e = x - self._blur(x, self.wide)                                # phones sharpen what their small lens blurs, but not the finest grain
+        x = x + (self.sharpen * (e - e.clamp(-0.012, 0.012))).clamp(-0.06, 0.06)
         out = []
         for y in x:                                                     # about a second to get used to a dark room
             want = self._wants(y)

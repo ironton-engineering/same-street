@@ -250,7 +250,7 @@ class Recall:
 
     @torch.no_grad()
     def _picture(self, d: Door):
-        """The shut door, cut out of the best stored picture of it. The player's own frames come first."""
+        """The shut door, cut out of the best stored picture of it, the player's own or a painted one."""
         if d.key in self._leaves:
             return self._leaves[d.key]
         H, W = 512, max(64, min(1024, int(512 * d.w / d.h)))
@@ -268,7 +268,7 @@ class Recall:
             fh, fw = use[0].depth.shape
             seen = ((c[..., 2] > 0.3) & (x > 2) & (x < fw - 2) & (y > 2) & (y < fh - 2)).float().mean(1)
             face = torch.nn.functional.normalize(C[:, :3, 3] - pts.mean((0, 1)), dim=-1) @ d.n
-            score = seen ** 3 * (K[:, 0, 0] * d.h / z.mean(1) / 400).clamp(max=1) * face.abs().clamp(0, 1)
+            score = seen ** 3 * (K[:, 0, 0] * d.h / z.mean(1) / 500).clamp(max=1) * face.abs().clamp(0, 1)
             for i in score.argsort(descending=True)[:6].tolist():
                 if float(score[i]) < 0.02:
                     break
@@ -278,10 +278,10 @@ class Recall:
                 look = lambda m, how: torch.nn.functional.grid_sample(m[None], g[None], mode=how, align_corners=False)[0]
                 near = look(torch.stack([torch.nan_to_num(f.depth, posinf=1e4), f.own.float()]), "nearest")
                 ok = (near[0] > q[..., 2] * 0.85) & (near[1] > 0.5) & (g.abs().amax(-1) < 1) & (q[..., 2] > 0.3)      # nothing stands in front, and it was his to show
-                val = float(score[i]) * float(ok.float().mean()) ** 2
+                val = float(score[i]) * float(ok.float().mean()) ** 2 * (1.0 if mem is self.film else 0.7)       # what the player saw comes first, if it was as clear
                 if best is None or val > best[0]:
                     best = (val, fill_holes(look(f.rgb.permute(2, 0, 1).float() / 255, "bilinear").permute(1, 2, 0), ok), float(ok.float().mean()))
-            if best is not None and best[0] > 0.15:
+            if best is not None and best[0] > 0.7:
                 break
         self._leaves[d.key] = None if best is None or best[2] < 0.3 else best[1]
         return self._leaves[d.key]
