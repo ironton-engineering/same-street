@@ -1,4 +1,4 @@
-# Notes for Live (written 04:06, brought up to date 06:18, December 23)
+# Notes for Live (written 04:06, brought up to date 06:48, December 23)
 
 You are "Live". You own `live/`, `neural/film.py`, `world/` except `world/context_router.py`. Rules: `SPRINT.md`. Rows: 8, 12, 13, 16, 17, 20 in `sprint/BOARD.md`.
 Python: `neural/.venv/bin/python`. Processor only: `CUDA_VISIBLE_DEVICES=` and `PYTHONPATH=$PWD`. The card is shared through `.gpu.lock` (taken by the scripts themselves).
@@ -43,8 +43,13 @@ Python: `neural/.venv/bin/python`. Processor only: `CUDA_VISIBLE_DEVICES=` and `
 - `live/ready.sh` (copy, doors, check; processor) and `live/walk_ready.sh <block> <second district>` (Gate 2, then street to bathroom and out). Another district needs `spec.txt` in its folder; `spec=calder_bend live/ready.sh` writes it.
 - Never walk World's folders themselves, always the `_live` copies with their doors measured again.
 
+- Gate 2 on `block4_live` (06:29): street 1, shop, bathroom and out worked; ended by hand at 06:37 because a house closes the lane at (24, -8). `calder4_live` walked live, all of it, nothing missed: `live/out/runs/20261223_063700_walk/sheet.jpg`. In its rooms the picture turns blotchy and too contrasty, the bathroom is tiles close up.
+- `live/take_doors.py`: a block painted again apart from its shop takes over the measured doors and moved rooms (17 s, or 1 to 3 min if they must be measured again).
+- **Painted people** (`live/people_shop.py`, not painted or walked yet): 16 pictures per person, eight sides in two moments of a step, lifted like the cars; `Person.seen` closes and opens the legs to the exact moment. The painter mixes up left and right, so the leading leg is measured from the feet and a wrong one is used as the mirror image. `tests/test_people_shop.py [picture]` checks it on a figure of known pose. A street without a `people/` folder still gets the rough shapes.
+- `/tmp` has a quota and was full once (06:39, my test copy). Copies of streets belong under `live/out/`.
+
 ## Next, in this order
-1. `live-walks4` (log `live/out/jobs/walks4.log`): Gate 2 on `block4_live`, then `calder4_live`.
+1. 08:45, card needed, about 5 min for four people: `neural/.venv/bin/python -m live.people_shop live/out/streets/<block>_live 4`, look at `people/people.jpg` once, then the 16 m walk with `people=5`. `alive=.42` to `.7` sets how far the video model may change them (default .55), `folk=0` gives the old shapes for comparison. If good: delete `_capsule` and `Walker.pose` from `live/actors.py`, keep the test's own yardstick.
 2. Row 13 again, after Gate 2 passes: `test=off grow=1`.
 
 ## Known faults and what I think causes them
