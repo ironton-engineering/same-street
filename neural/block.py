@@ -32,7 +32,7 @@ from .spot import GLASS, Spots, surround
 EYE = 1.65
 CROSS = ("Standing in the middle of a crossroads: two streets meet here at a right angle and each of them runs straight on. ")
 DOOR = 2.1          # metres, the usual height of a door
-ROAD = 3.0          # nothing may stand within this many metres of a street's centre line
+ROAD = 4.0          # nothing may stand within this many metres of a street's centre line
 
 
 def turn(a: float) -> float:
@@ -48,6 +48,7 @@ class Block:
         from world.compiler import parse_district_ir_from_prose
         from world.context_router import ContextRouter
         self.seed = 0                                                       # the first of the tries for a fresh street
+        self.loose = []                                                     # places to paint again without holding on to what memory shows there
         self.spec, self.out, self.S, self.say = Path(spec), Path(out), spots, say
         self.router, self.ir = ContextRouter.from_spec(self.spec), parse_district_ir_from_prose(self.spec)
         self.streets = [a for a in self.router.anchors if a.kind == "street"][:4]
@@ -98,6 +99,21 @@ class Block:
         in_x, in_y = (x > x0 - ROAD) & (x < x1 + ROAD), (y > y0 - ROAD) & (y < y1 + ROAD)
         way = (in_x & (((y - y0).abs() < ROAD) | ((y - y1).abs() < ROAD))) | (in_y & (((x - x0).abs() < ROAD) | ((x - x1).abs() < ROAD)))
         return way & (z > least) & (z < most)
+
+    def in_the_way(self, spot: int, wide: float = 2.5) -> int:
+        """How much of one place stands where people walk: points (one pixel in sixteen) between knee and head, this close to the middle of a street."""
+        n, (x0, x1), (y0, y1) = 0, self.x, self.y
+        for f in self.S.im.mem.frames:
+            if f.spot != spot:
+                continue
+            z = torch.where(torch.isfinite(f.depth) & f.own, f.depth, 0.0)[::4, ::4]
+            p = f.c2w[:3, 3] + z[..., None] * (pixel_rays(f.K, *f.depth.shape)[::4, ::4] @ f.c2w[:3, :3].T)
+            x, y, up = p.unbind(-1)
+            on = lambda a, b0, b1: (a > b0 - wide) & (a < b1 + wide)
+            way = (on(x, x0, x1) & (((y - y0).abs() < wide) | ((y - y1).abs() < wide))) | (on(y, y0, y1) & (((x - x0).abs() < wide) | ((x - x1).abs() < wide)))
+            near = (p[..., :2] - f.c2w[:2, 3]).norm(dim=-1) < 12.0           # further off, other places know better
+            n += int((way & near & (z > 0) & (up > 0.4) & (up < 1.9)).sum())
+        return n
 
     def corner_or_middle(self, i: int, head: float):
         """Where a street's own picture was taken: at a crossing, if a street opens to its left and another to its right, else in the middle, looking along or across."""
@@ -178,8 +194,20 @@ class Block:
             if have(p):                                                     # a place in front of a door stands here already
                 depth[p] = 1; continue
             self.near(p)
-            o = self.S.along((*p, EYE), along, self.text(zone, corner), seeds=range(self.seed, self.seed + 3), zone=zone, hide=self.in_a_street,
-                             only=None if corner else (zone,))              # two streets were painted apart: shown over each other, their houses become ruins
+            best = None
+            for t in range(3):                                              # a house or a fence across the street: paint it again, with other seeds
+                o = self.S.along((*p, EYE), along, self.text(zone, corner), seeds=range(self.seed + 20 * t, self.seed + 20 * t + 3), zone=zone, hide=self.in_a_street,
+                                 firm=1.0 if any(math.dist(p, q) < 1 for q in self.loose) else 0.6,
+                                 only=None if corner else (zone,))          # two streets were painted apart: shown over each other, their houses become ruins
+                shut, mem = self.in_the_way(o["spot"]), self.S.im.mem
+                mine = [f for f in mem.frames if f.spot == o["spot"]]
+                if best is None or shut < best[0]:
+                    best = (shut, o, mine)
+                mem.frames = [f for f in mem.frames if f.spot != o["spot"]]
+                if shut < 300:
+                    break
+                self.say(f"street{i + 1} at {p}: {shut} points stand in the way, seeds {self.seed + 20 * t}")
+            o = best[1]; mem.frames += best[2]; mem._probe = []
             if o["same"] < 60 and not corner:                              # another place altogether: its neighbours show this stretch better
                 self.say(f"street{i + 1} at {p}: only {o['same']:.0f}% the same, left out")
                 self.drop([o["spot"]]); continue
@@ -494,7 +522,8 @@ def main(spec, out, what="all", seed=0, drop=""):
             say(f"{len(B.placed)} spots and {len(B.doors)} doors already there")
         if drop:
             use(first)
-            gone, gaps = {int(v.rstrip("x")): v.endswith("x") for v in drop.split(",")}, Path(out) / "left_out.json"
+            gone, gaps = {int(v.rstrip("xf")): v.endswith("x") for v in drop.split(",")}, Path(out) / "left_out.json"
+            B.loose = [s["pos"][:2] for s in B.placed if f"{s['spot']}f" in drop.split(",")]             # f: nothing remembered is held as it is
             old = json.loads(gaps.read_text()) if gaps.exists() else []
             gaps.write_text(json.dumps(old + [s["pos"][:2] for s in B.placed if gone.get(s["spot"])]))
             B.drop(list(gone)); say(f"places {drop} taken out")
