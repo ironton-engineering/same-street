@@ -75,7 +75,8 @@ class LiveRenderer:
         self.fast = None
         self.dino = create_checkpoint_dinov3_encoder(str(WEIGHTS / "vision-encoder/backbone"), str(WEIGHTS / "vision-encoder/projection.safetensors"))
         self.t: dict[str, list[float]] = {}
-        self.anchor = None          # (colours n 3 h w, weight n 1 h w): what the next chunk's broad colours should be, one per latent
+        self.anchor = None          # (colours n 3 h w, weight n 1 h w, how): what the next chunk's colours should be, one per latent
+        self.bias = None
 
     def to_gpu(self):
         self.dit.to("cuda", torch.bfloat16).requires_grad_(False)
@@ -169,7 +170,8 @@ class LiveRenderer:
                 clean = z_mem[:, :, :1] if self.first_z is None else self.first_z.to(z_mem)
                 x[:, :, :1], t[:, 0] = clean, 0
             out = x - sig * self._forward(x, t if self.at == 0 else t[:, 0], ctrl, keep=self.commit == "step" and k == len(self.sig) - 1)
-            out = self._true(out)
+            if k == 0 or self.anchor is not None and self.anchor[2] == "broad":
+                out = self._true(out)
             if self.at == 0:
                 out[:, :, :1] = clean
         t0 = self._tick("denoise", t0)
@@ -179,14 +181,33 @@ class LiveRenderer:
         self.at += n
         return out
 
+    def _colours(self, z):
+        read = self.colour["read"]
+        return torch.einsum("cnhw,cd->ndhw", z[0].float(), read[:48]) + read[48][None, :, None, None]
+
+    def learn(self, z, frames):
+        """How far the colours read from a finished chunk are off from its pictures, so `_true` can allow for it."""
+        if self.colour is not None:
+            off = frames[-8:, ::8, ::8].float().mean((0, 1, 2)) / 255 - self._colours(z).mean((0, 2, 3))
+            self.bias = off if self.bias is None else 0.7 * self.bias + 0.3 * off
+
     def _true(self, z, broad: int = 9, most: float = 0.2):
-        """Push the broad colours of a half finished chunk towards `anchor`. The model copies its own last frames, so without
-        this a road gets a little whiter with every chunk. Only smooth changes, nothing the size of an object."""
+        """Push the colours of a half finished chunk towards `anchor`. The model copies its own last frames, so without
+        this a road gets a little whiter with every chunk. "all": one shift for the whole picture, the middle one of all differences,
+        so a car that wasn't painted doesn't count. "broad": a shift that changes slowly across the picture (looks overdone)."""
         if self.anchor is None or self.colour is None:
             return z
-        want, w = self.anchor
-        read, push = self.colour["read"], self.colour["push"]
-        now = torch.einsum("cnhw,cd->ndhw", z[0].float(), read[:48]) + read[48][None, :, None, None]
+        want, w, how = self.anchor
+        push, now = self.colour["push"], self._colours(z)
+        if self.bias is not None:
+            now = now + self.bias[None, :, None, None]
+        if how == "all":
+            sure = w[:, 0] > 0.5
+            if float(sure.float().mean()) < 0.1:
+                return z
+            d = (want - now).permute(0, 2, 3, 1)[sure].median(0).values
+            self.off = float(d.abs().mean())
+            return z + ((0.8 * d).clamp(-0.1, 0.1) @ push)[None, :, None, None, None].to(z.dtype)
         soft = lambda x: torch.nn.functional.avg_pool2d(torch.nn.functional.avg_pool2d(x, 2 * broad + 1, 1, broad), 2 * broad + 1, 1, broad)
         have = soft(w)
         d = soft((want - now) * w) / have.clamp(min=1e-3) * (have * 4).clamp(0, 1)
@@ -208,7 +229,8 @@ class LiveRenderer:
         for k in range(len(self.sig)):
             last = k == len(self.sig) - 1
             guess = x - wide(now) * self._forward(x, now.reshape(1, -1) * 1000, ctrl, keep=last and self.commit == "step")
-            guess = self._true(guess)
+            if k == 0 or self.anchor is not None and self.anchor[2] == "broad":       # early, so the last pass and the model's own memory agree with it
+                guess = self._true(guess)
             if last:
                 break
             to = level.clamp(max=self.sig[k + 1])

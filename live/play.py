@@ -140,7 +140,7 @@ class Street:
         world.film = self.rec.film; self.walled = len(world.film.frames); self.w = Walker(R, self.rec, scene)
         self.air = Air(hint.sky, blows=np.degrees(world.player.yaw) + 70, clouds=6 * WIND, leaves=WIND) if WIND else None
         if self.air: self.rec.sky_hold = 0.55
-        self.w.true = G.get("true", "1") == "1"
+        self.w.true = {"1": "all", "0": False}.get(G.get("true", "1"), G.get("true"))
 
     def step(self, poses, ahead, t, where, zone, inside):
         when = {id(p): t + i / FPS for i, p in enumerate(poses + ahead)}

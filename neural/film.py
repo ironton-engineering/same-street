@@ -214,6 +214,7 @@ class Recall:
         self.film = Film(hint.device, nearest)
         self.eye, self.every, self.refused = eye, every, 0
         self.doors, self._leaves = [], {}
+        self.sure = 0.45            # how sharply a painted picture must show something to be held to it
         self.sky_hold = 0.0         # how firmly a new place keeps to the shared sky: 0 lets the model make up its own clouds
         self.fov = float(2 * torch.rad2deg(torch.atan(self.K[0, 2] / self.K[0, 0])))
 
@@ -379,9 +380,8 @@ class Recall:
     def _held(self, b, sure) -> torch.Tensor:
         return torch.where(torch.isinf(b["depth"]), torch.where(b["known"], self.sky_hold, 0.0), torch.where(sure, b["sharp"], 0.0))
 
-    @staticmethod
-    def _sure(b) -> torch.Tensor:
-        return _dilate(_erode(b["known"] & (b["sharp"] > 0.45), 3), 3) & b["known"]
+    def _sure(self, b) -> torch.Tensor:
+        return _dilate(_erode(b["known"] & (b["sharp"] > self.sure), 3), 3) & b["known"]
 
     @torch.no_grad()
     def station(self, c2w, h=704, w=1280, state=None, allow_sky=True, zones=None) -> dict:
@@ -580,7 +580,9 @@ class Walker:
             if folk:
                 m = [torch.stack([folk[k] for k in ks if k in folk]).any(0) for ks in ([range(1), range(1, 5)] if first else [range(3, 4), range(4, 8)])]
                 level = torch.where(torch.nn.functional.avg_pool2d(torch.stack(m)[:, None].float(), 32)[:, 0] > 0.1, 1.0, level)
-            f, held = R.tae.decode(R.step(z, R.control(look, 1), level)), float((level < 1).float().mean())
+            z = R.step(z, R.control(look, 1), level)
+            f, held = R.tae.decode(z), float((level < 1).float().mean())
+            R.learn(z, f)
             self.last = None
         else:
             f, held = R.draw(look, g[0]["rgb"] if first else None), 0.0
@@ -602,7 +604,7 @@ class Walker:
             m = m.float()[None]
             k = small(m)
             want.append(small(torch.where(sky[..., None], pic, rgb).permute(2, 0, 1) * m) / k.clamp(min=1e-3)); w.append(k * (k > 0.5))
-        self.R.anchor = torch.stack(want), torch.stack(w)
+        self.R.anchor = torch.stack(want), torch.stack(w), self.true if isinstance(self.true, str) else "all"
 
     def _keep(self, pairs, f, poses, folk, state, zone, zones, allow_sky, over):
         """Line up finished frames for storing. Not those with a door still moving, nor those from the other side of the door just passed."""
