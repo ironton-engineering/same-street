@@ -1,10 +1,10 @@
 #!/bin/bash
 # Four minutes of the card at most: the start place, 7 m down the street and into the shop with detail=1.   sprint/detail_walk.sh [street folder] [out folder]
-# Plays on a copy of the street and saves nothing. Start, with the paintings drawn sharp:
-#   systemd-run --user --collect --same-dir --unit=detailwalk bash -c 'sprint/detail_walk.sh live/out/streets/block6_sharp > live/out/jobs/detail/walk.log 2>&1'
+# Plays on a copy of the street and saves nothing. Start:
+#   systemd-run --user --collect --same-dir --unit=detailwalk bash -c 'sprint/detail_walk.sh > live/out/jobs/detail/walk.log 2>&1'
 cd "$(dirname "$(readlink -f "$0")")/.." || exit 1
 [ -f sprint/GPU_READY ] || { echo "no sprint/GPU_READY"; exit 4; }
-from=${1:-live/out/streets/block6_sharp}; s=live/out/jobs/detail/street; n=$(ls "$from"/mem/kf_*.npz | grep -vc tmp); all=$(ls live/out/streets/block6_live/mem/kf_*.npz | wc -l)
+from=${1:-live/out/streets/block6_live}; s=live/out/jobs/detail/street; n=$(ls "$from"/mem/kf_*.npz | grep -vc tmp); all=$(ls live/out/streets/block6_live/mem/kf_*.npz | wc -l)
 [ "$n" -eq "$all" ] || { echo "$from has $n of $all pictures, not finished"; exit 5; }
 rm -rf "$s"; cp -r --reflink=auto "$from" "$s"
 o=${2:-live/out/jobs/detail/walk}; log=$o.play.log; mkdir -p "$o"; rm -f "$o/stop"; export PYTHONPATH=$PWD; since=$(date '+%F %T')
