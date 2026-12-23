@@ -109,6 +109,27 @@ One GPU can run one job, so more agents mostly means a longer queue. On December
 
 ## 4. Schedule
 
+### New times, set at 04:05 (they replace the table below where they differ)
+
+All agents reached Claude's 5-hour usage limit at 01:49 and came back at 04:00. Gate 1 was decided at 04:05: **fail** (shop reached and entered, bathroom not entered, shop front broken up close, street walls bend on the way back; the 16 m street walk itself holds). The section 4 fallback applies from now on.
+
+| Time | What | Who |
+| --- | --- | --- |
+| 04:05-05:20 | Block of about 32 x 24 m: 4 streets, 4 corners, every place one step from a fresh spot. Shop and bathroom, player within 2 m of the room's centre | World paints, Live walks it |
+| after that, same queue | Calder Bend (street, shop, bathroom), then café, then laundry | World |
+| **05:20 Gate 2** | One route by script, without help: shop, bathroom, out, round the block, back from the other side, save and reload | gatekeeper |
+| **06:30 Gate 3** | Unchanged. Picture freeze, tag `rc1` | gatekeeper |
+| 06:30-08:45 | Test run 1 runs as one script that needs no agent | Tester starts it |
+| 08:45 onwards | Unchanged | |
+
+**Usage.** The limit lasted 2 h 49 min at the pace of the first half. At that pace it runs out again around 06:45, and the next reset is 09:00. So:
+
+- Long jobs run apart from the agent, so they survive if it stops: `systemd-run --user --collect --same-dir --unit=<name> <command>`, output to a log file.
+- Wait once for a job to end. No polling, no reading of other threads.
+- One picture per job, at most 1600 px wide.
+- Everything is committed and pushed by 06:15.
+- Commit after each working step, so nothing is lost at a stop.
+
 | Time | World | Live | Tester | GPU minutes (World / Live / Tester) |
 | --- | --- | --- | --- | --- |
 | **00:00-00:30** Set up | Commit current work. Fix the one failing test (`test_audit_regressions`: `Memory.save` needs a `spot` field). Run `sprint/first_probe.py`: can one spot make a room, and Calder Bend? | Measure painter and renderer together in memory | Create the board. Check 450 W, free GPU, free disk. | 10 / 10 / 0 |

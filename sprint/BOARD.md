@@ -1,5 +1,7 @@
 # Board
 
+**Gate 1: fail (04:05), fallback applies. Gate 2 is now 05:20. New times and usage rules: `SPRINT.md`, start of section 4.** Order for rows 11 and 15: block, Calder Bend, café, laundry.
+
 **Proven so far: 0 of 17.** Closest: **P2** (20 of 20 things the same after leaving and coming back, checked by eye, `sprint/out/shop1/pictures/twenty_things.jpg`; all from one street corner, so it counts once shop things are in the list too), then P1, P3, C1 on the Gate 1 street, then P5, M1. The Tester updates this line.
 
 **E1 fails by its wording as soon as a car or a person is on the street** ("No visible object was modelled or placed by hand"): the car is a hand-made hatchback, `_car()` in `live/actors.py`, and it shows (`live/out/runs/20261223_004244_walk/video.mp4`, 0:19); people are painted over hand-made body shapes and look good. Streets and rooms are fine: text and pictures only, no district in the code. A way out for the car: take its shape and colours from a parked car the painter already made. Gatekeeper decides whether painted-over body shapes count.
