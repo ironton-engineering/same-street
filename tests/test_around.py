@@ -3,7 +3,7 @@ import sys, unittest
 from pathlib import Path
 import numpy as np, torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from neural.around import TALL, as_view, footings, whole
+from neural.around import TALL, as_view, behind_tables, footings, whole
 from neural.memory import look_pose, pixel_rays
 torch.set_num_threads(4)
 EYE, h, w, HEAD = 1.65, 176, 320, 90.0
@@ -68,6 +68,29 @@ class Around(unittest.TestCase):
         away = torch.ones(w, dtype=torch.bool); away[990:1310] = False
         self.assertLess(float(torch.nan_to_num(out / true - 1).abs()[:, away].flatten().kthvalue(int(0.999 * h * int(away.sum())))[0]), 0.03)
         self.assertTrue(torch.equal(out[:, 1010:1290], slide[:, 1010:1290]))
+
+    def test_the_wall_behind_a_table_is_not_a_slide(self):
+        """A wall 12 m away, a table 8 m away, and between the two the slide the depth model makes: the slide goes back to the wall, the table stays."""
+        import math
+        h, w, eye = 960, 2880, 1.65
+        lat = ((0.5 - (torch.arange(h) + 0.5) / h) * math.radians(TALL))[:, None].expand(h, w)
+        ground = torch.where(lat < 0, eye / torch.sin(-lat).clamp(min=1e-3), torch.inf)
+        up = eye + 12.0 * torch.tan(lat)
+        true = torch.minimum(12.0 / torch.cos(lat), ground)
+        table = torch.zeros(h, w, dtype=torch.bool); table[:, 600:900] = True
+        at8 = eye + 8.0 * torch.tan(lat)
+        table &= (at8 < 0.8) & (at8 > 0)
+        true = torch.where(table, 8.0 / torch.cos(lat), true)
+        slide, top = true.clone(), 0.8
+        between = torch.zeros_like(table); between[:, 600:900] = True
+        between &= (at8 >= top) & (up < 1.9)
+        k = ((up - 0.0) / 1.9).clamp(0, 1)
+        slide[between] = ((8.0 + 4.0 * k) / torch.cos(lat))[between]
+        out, info = behind_tables(slide, eye)
+        inner = between.clone(); inner[:, :620] = False; inner[:, 880:] = False
+        was, now = ((t / true - 1).abs()[inner].mean() for t in (slide, out))
+        self.assertLess(float(now), 0.4 * float(was))
+        self.assertTrue(torch.equal(out[table], slide[table]))
 
 if __name__ == "__main__":
     unittest.main()

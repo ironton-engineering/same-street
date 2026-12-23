@@ -410,10 +410,10 @@ class Block:
         self.placed = [s for s in self.placed if s["spot"] not in spots]
         self.doors = [d for d in self.doors if any(s["zone"] == d["target_zone"] for s in self.placed)]
 
-    def again(self) -> None:
-        """Measure every street picture again and keep the pictures: for when the measuring got better."""
+    def again(self, only=()) -> None:
+        """Measure every street picture again, or only some, and keep the pictures: for when the measuring got better."""
         from PIL import Image
-        mem, streets = self.S.im.mem, [s for s in self.placed if any(a.zone_id == s["zone"] for a in self.streets)]
+        mem, streets = self.S.im.mem, [s for s in self.placed if any(a.zone_id == s["zone"] for a in self.streets) and (not only or s["spot"] in only)]
         mem.frames = [f for f in mem.frames if f.spot not in {s["spot"] for s in streets}]
         for s in streets:
             self.near(s["pos"][:2])
@@ -423,7 +423,8 @@ class Block:
                 f.spot = s["spot"] if f.spot == new["spot"] else f.spot
             self.say(f"{s['name']} {s['spot']} measured again: {({k: v for k, v in new.items() if k in ('sheets', 'joined', 'dropped', 'views_p90', 'memory_p90')})}")
         mem.frames.sort(key=lambda f: f.spot)
-        self.save()
+        if not only:
+            self.save()
 
     # ------------------------------------------------------------------ result
     def near(self, p, reach: float = 27.0) -> None:
@@ -522,11 +523,14 @@ def main(spec, out, what="all", seed=0, drop=""):
             say(f"{len(B.placed)} spots and {len(B.doors)} doors already there")
         if drop:
             use(first)
-            gone, gaps = {int(v.rstrip("xf")): v.endswith("x") for v in drop.split(",")}, Path(out) / "left_out.json"
+            gone, gaps = {int(v.rstrip("xf")): v.endswith("x") for v in drop.split(",") if not v.endswith("m")}, Path(out) / "left_out.json"
             B.loose = [s["pos"][:2] for s in B.placed if f"{s['spot']}f" in drop.split(",")]             # f: nothing remembered is held as it is
             old = json.loads(gaps.read_text()) if gaps.exists() else []
             gaps.write_text(json.dumps(old + [s["pos"][:2] for s in B.placed if gone.get(s["spot"])]))
-            B.drop(list(gone)); say(f"places {drop} taken out")
+            B.drop(list(gone))
+            if again := [int(v[:-1]) for v in drop.split(",") if v.endswith("m")]:                       # m: only measured again, before anything is painted next to it
+                B.again(again)
+            say(f"places {drop} taken out")
         if what == "again":
             use(first); B.again(); return
         have = {(s["zone"], s["name"]) for s in B.placed}

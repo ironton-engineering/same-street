@@ -362,6 +362,49 @@ def whole(z: torch.Tensor, normal: torch.Tensor, cams: torch.Tensor, K: torch.Te
                  "left": (float(rz) / first) ** 0.5 if first else 0.0, "uprights": len(stand), "feet": feet, "stand": stand, "foot": foot, "raised": 100 * float(high.float().mean())}
 
 
+def behind_tables(dist: torch.Tensor, eye: float, stems: torch.Tensor | None = None, tall: float = TALL) -> tuple[torch.Tensor, dict]:
+    """The wall seen between a parasol and the tables under it is measured as a slide from the one to the other. The front above them says where it stands: what
+    slides below 2.1 m, between the things and the front, goes back to the front; what stands upright by itself, what is as near as the things, and
+    trunks (stems h w) stay. dist h w, metres."""
+    import numpy as np, warnings
+    from scipy.ndimage import binary_closing, binary_dilation, binary_opening, minimum_filter1d
+    H, W = dist.shape
+    q = 4
+    d = dist[q // 2::q, q // 2::q].cpu().numpy().astype(np.float32)
+    h, w = d.shape
+    lat = ((0.5 - (np.arange(h) + 0.5) / h) * math.radians(tall))[:, None]
+    rho = np.where(np.isfinite(d), d, np.nan) * np.cos(lat)
+    up = eye + rho * np.tan(lat)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        high = np.where((up > 2.6) & (up < 6.0), rho, np.nan)
+        front = np.nanmedian(high, 0)
+        sure = (np.isfinite(high).sum(0) >= 6) & (np.nanmedian(np.abs(high - front), 0) / front < 0.04) & (front > 3) & (front < 40)
+        line = np.where(sure, front, np.nan)                                # a palm or a lamp before the front is not the front
+        pad = 12
+        near = np.stack([np.roll(line, k) for k in range(-pad, pad + 1)])
+        wall = np.where(np.isfinite(near).sum(0) > pad, np.nanmedian(near, 0), np.nan)
+        wall = np.where(np.abs(np.log(line / wall)) < 0.08, line, wall)
+        u = rho / wall
+        low = (up > 0.15) & (up < 2.1) & (u < 0.98)
+        things = np.where(low & (up > 0.3), u, np.nan)
+        thing = np.nanpercentile(things, 10, axis=0)
+    thing = minimum_filter1d(np.where(np.isfinite(thing), thing, 1.0), 9, mode="wrap")
+    step = math.radians(tall) / h
+    dy = np.abs(np.gradient(u, axis=0)) / np.maximum(np.abs(np.gradient(up, axis=0)), 1e-3)
+    dx = np.abs((np.roll(u, -1, 1) - np.roll(u, 1, 1)) / 2) / (rho * step)
+    slides = np.nan_to_num(np.maximum(dy, dx)) > 0.12
+    go = low & slides & (u > thing + 0.3 * (1 - thing)) & (thing < 0.9)
+    go = binary_opening(binary_closing(go, np.ones((3, 3))) & low, np.ones((2, 2)))
+    if stems is not None:
+        go &= ~binary_dilation(stems[q // 2::q, q // 2::q].cpu().numpy(), np.ones((3, 9)))
+    full = lambda t: torch.from_numpy(np.ascontiguousarray(t)).to(dist.device).repeat_interleave(q, -1)
+    m, r = full(go).repeat_interleave(q, 0), full(wall.astype(np.float32))
+    la = ((0.5 - (torch.arange(H, device=dist.device) + 0.5) / H) * math.radians(tall))[:, None]
+    to = torch.minimum(r[None] / torch.cos(la), torch.where(la < -1e-3, eye / torch.sin(-la).clamp(min=1e-3), torch.inf))
+    return torch.where(m & torch.isfinite(dist) & torch.isfinite(to) & (to > dist), to, dist), {"behind": 100 * float(go.mean())}
+
+
 def footings(dist: torch.Tensor, eye: float, tall: float = TALL) -> tuple[torch.Tensor, dict]:
     """A front stands upright down to its foot, and there the ground begins. The depth model rounds that corner off: the last metre of a wall runs towards the
     camera like a skirt, and is painted like one from the next place. Column by column: where the wall between 1.2 and 2.6 m is upright and what is below

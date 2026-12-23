@@ -12,7 +12,7 @@ import time
 import numpy as np
 import torch
 
-from .around import as_view, footings, hanging, whole
+from .around import as_view, behind_tables, footings, hanging, whole
 from .imagine import Imaginer, _dilate, _erode
 from .lift import align_depth
 from .memory import FEATHER, fill_holes, fill_round, look_pose, pixel_rays
@@ -268,10 +268,10 @@ class Spots:
         dist, more = whole(z, normal, torch.stack(cams), K, head, eye, old, extra=self.wide(pano, pos, head) if sky else (), outside=sky, pano=pano)       # then one distance for every direction
         info.update({k: v for k, v in more.items() if k not in ("foot", "stand")})
         if sky:
-            dist, more = hanging(dist, pano, torch.isfinite(more["foot"]))
-            info.update(more)
-            dist, more = footings(dist, eye)
-            info.update(more)
+            stems = torch.isfinite(more["foot"])
+            for step in (lambda d: hanging(d, pano, stems), lambda d: behind_tables(d, eye, stems), lambda d: footings(d, eye)):
+                dist, more = step(dist)
+                info.update(more)
         z = torch.stack([as_view(dist, c, K, im.h, im.w, head) for c in cams])
         xs = (torch.arange(im.w, device="cuda") - im.w / 2).abs().expand(im.h, im.w)
         ys = (torch.arange(im.h, device="cuda") - im.h / 2).abs()[:, None].expand(im.h, im.w)
