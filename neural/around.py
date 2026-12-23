@@ -171,16 +171,26 @@ def uprights(L: torch.Tensor, gx: torch.Tensor, gy: torch.Tensor, lat: torch.Ten
     return torch.where(torch.isfinite(L), out, torch.nan), found, feet
 
 
-def likeness(pic, sky, solid):
-    """How much every pixel of a picture (h w 3, 0 to 1) has the colours of this picture's own sky rather than of what stands in it: log odds, None where there is no sky to compare with."""
+def likeness(pic, sky, solid, passes: int = 4):
+    """How much every pixel of a picture (h w 3, 0 to 1) looks like this picture's own sky rather than like what stands in it, by colour and by how smooth it is: log
+    odds, None where there is no sky to compare with. What was taken for solid but looks like sky, such as a white cloud, spoils the comparison, so it is
+    left out and the comparison made again."""
     import numpy as np
-    from scipy.ndimage import uniform_filter
+    from scipy.ndimage import sobel, uniform_filter
     if sky.sum() < 500 or solid.sum() < 500:
         return None
     b = (np.clip(pic, 0, 0.999) * 16).astype(int)
     b = b[..., 0] * 256 + b[..., 1] * 16 + b[..., 2]
-    hist = lambda k: (np.bincount(b[k], minlength=4096) + 0.5) / (k.sum() + 2048)
-    return uniform_filter((np.log(hist(sky)) - np.log(hist(solid)))[b], 7, mode=("nearest", "wrap"))
+    grey = pic.mean(-1)
+    t = np.clip((np.log(np.hypot(sobel(grey, 0), sobel(grey, 1)) + 3e-3) + 6) * 4, 0, 23).astype(int)
+    odds = lambda v, n, a, k: np.log((np.bincount(v[sky], minlength=n) + a) / (sky.sum() + a * n)) - np.log((np.bincount(v[k], minlength=n) + a) / (k.sum() + a * n))
+    k = solid
+    for _ in range(passes):
+        like = uniform_filter(odds(b, 4096, 0.5, k)[b] + 0.7 * odds(t, 24, 5, k)[t], 9, mode=("nearest", "wrap"))
+        k = solid & (like < -0.5)
+        if k.sum() < 500:
+            break
+    return like
 
 
 def clouds(L: torch.Tensor, sky: torch.Tensor, say: torch.Tensor, lat: torch.Tensor, pano: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor]:
@@ -216,7 +226,8 @@ def clouds(L: torch.Tensor, sky: torch.Tensor, say: torch.Tensor, lat: torch.Ten
         else:
             blue = (torch.from_numpy(like).to(L.device) > 0.3) & asked
             lab, k = label((blue | torch.from_numpy(sure).to(L.device)).cpu().numpy(), np.ones((3, 3)))
-            runs = np.bincount(lab.ravel(), sure.ravel(), minlength=k + 1) > 60; runs[0] = False          # a window that mirrors the sky does not run into it
+            # a window that mirrors the sky is small and does not run into it
+            runs = (np.bincount(lab.ravel(), sure.ravel(), minlength=k + 1) > 60) | (np.bincount(lab.ravel(), minlength=k + 1) > 1600); runs[0] = False
             walls = asked & ~torch.from_numpy(runs[lab]).to(L.device)
         walls = grow(~grow(~walls, 4), 4) & asked                           # palm leaves and wires against the sky stay with it
     full = lambda t: t.repeat_interleave(4, 0).repeat_interleave(4, 1)
@@ -478,7 +489,7 @@ def hanging(dist: torch.Tensor, pano: torch.Tensor, stems: torch.Tensor, tall: f
     out, new = d.copy(), {"sheets": 0.0, "joined": 0, "dropped": 0}
     like = likeness(pic, inf, on & (lat > 3) & (lat < 25))
     if like is not None:
-        sheet = on & (lat > 18) & (like > 0.7)
+        sheet = on & (lat > 18) & (like > 0.3)
         lab, k = label(sheet)
         big = np.bincount(lab.ravel(), minlength=k + 1) > 150
         big &= np.bincount(lab.ravel(), binary_dilation(inf, iterations=3).ravel(), minlength=k + 1) > 20; big[0] = False       # not a window that mirrors the sky

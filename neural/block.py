@@ -279,14 +279,41 @@ class Block:
     def spot_frames(self, pred):
         return [f for f in self.S.im.mem.frames if f.spot is not None and abs(float(f.c2w[2, 2])) < 0.1 and pred(f)]
 
+    def signs(self, place: dict) -> list[tuple[float, float, float]]:
+        """The shop signs round a place, largest first: size times how sure, direction and width in degrees. A street's first picture is painted from words, or
+        taken, with one shop in them, and that shop's sign is the largest in it."""
+        from PIL import Image
+        eye, out = self.S.detector(), []                                    # its own detect() only lets things through that one can open or use
+        eye._ensure_loaded()
+        pic = np.asarray(Image.open(self.out / f"panos/{place['spot']:02d}_{place['name']}.jpg").convert("RGB").resize((3840, 1280)))
+        d = 3840 / 360                                                      # pixels per degree; windows of 90 degrees, from 15 below to 45 above eye level
+        for k in range(8):
+            win = np.roll(pic, -round(45 * k * d), 1)[round(15 * d):round(75 * d), :round(90 * d)]
+            given = eye._processor(images=win, text="shop sign.", return_tensors="pt").to(eye.device)
+            with torch.no_grad():
+                seen = eye._model(**given)
+            for sure, (x, y, w, h) in zip(seen.logits[0].sigmoid().amax(-1).float().tolist(), seen.pred_boxes[0].float().tolist()):
+                if sure > 0.25 and x - w / 2 > 0.01 and x + w / 2 < 0.99 and w < 0.7 and 90 * w > 1.5 * 60 * h and 45 - 60 * y > 2:
+                    out.append((sure * 90 * w * 60 * h, (place["head"] + 180 - 45 * k - 90 * x) % 360, 90 * w))
+        return sorted(out, reverse=True)
+
     def street_door(self, room) -> dict | None:
-        """The entrance to a shop: on its street, on the block's side."""
+        """The entrance to a shop: under its sign, else on its street, on the block's side."""
         i = int(room.visual_meta["street_index"])
         c0 = np.array([sum(self.x) / 2, sum(self.y) / 2])
         inward = lambda c, n: float(np.dot(c0 - c, -n)) > 0 and not self.on_road(c)
         zone = self.streets[i].zone_id
         fresh = [s["spot"] for s in self.placed if s["zone"] == zone][:1]
         near = [s["spot"] for s in self.placed if s["zone"] == zone and s["name"].endswith("_door")]
+        if fresh and not near:
+            views, at = self.spot_frames(lambda f: f.spot in fresh), next(s for s in self.placed if s["spot"] in fresh)
+            eye = np.array(at["pos"][:2])
+            for sign in [v[1:] for v in self.signs(at)[:1]]:
+                off = lambda c: abs(turn(math.degrees(math.atan2(*(c - eye)[::-1])) - sign[0]))
+                d = self.find_door(views, ["glass entrance door", "shop door"], lambda c, n: off(c) < max(8.0, sign[1] / 2 + 5) and not self.on_road(c))
+                self.say(f"{room.slug}: the largest sign hangs at {sign[0]:.0f} degrees, {sign[1]:.0f} wide, {'a door' if d else 'no door'} under it")
+                if d:
+                    return d
         for spots in (near, fresh, [s["spot"] for s in self.placed if s["zone"] == zone]):
             d = self.find_door(self.spot_frames(lambda f: f.spot in spots), ["glass entrance door", "shop door"], inward)
             if d:
@@ -306,7 +333,8 @@ class Block:
             o = self.S.along((*q, EYE), along, self.text(zone), zone=zone, hide=self.in_a_street)
             self.note({**o, "pos": (*q, EYE), "head": along}, zone, f"street{i + 1}_way")
         close = lambda b: self.S.repaint(b, GLASS, door["half_width"] + 0.3, 2.4, 4.5)
-        o = self.S.along((*p, EYE), look, self.text(zone, shop=True), seeds=range(self.seed, self.seed + 2), zone=zone, hide=self.in_a_street, fine=True, fix=close)
+        o = self.S.along((*p, EYE), look, self.text(zone, shop=True), seeds=range(self.seed, self.seed + 2), zone=zone, hide=self.in_a_street, fine=True, fix=close,
+                         firm=0.4)                                          # the front and its sign are held, though they were seen from twice as far
         self.note({**o, "pos": (*p, EYE), "head": look}, zone, f"street{i + 1}_door")
         near = lambda c_, n_: math.dist(c_, c) < 2.5 and float(n_ @ n) > 0.7
         d = self.find_door(self.S.around(o["pano"], o["dist"], (*p, EYE), look, o["spot"]), ["glass entrance door", "shop door"], near)
@@ -440,6 +468,25 @@ class Block:
         if not only:
             self.save()
 
+    def missing(self) -> None:
+        """Measure the places whose picture is there but whose distances were never saved: a job stopped while saving is finished, nothing is painted twice."""
+        from PIL import Image
+        mem, rooms = self.S.im.mem, {a.zone_id: a for a in self.router.anchors if a.kind == "interior"}
+        for s in [s for s in self.placed if s["spot"] not in {f.spot for f in mem.frames + self.far}]:
+            self.near(s["pos"][:2])
+            pic = np.asarray(Image.open(self.out / f"panos/{s['spot']:02d}_{s['name']}.jpg").convert("RGB")).copy()
+            room, inside = rooms.get(s["zone"]), None
+            if room:
+                d = next(d for d in self.doors if d["target_zone"] == s["zone"])
+                C, N = (torch.tensor(d[k], device="cuda").float() for k in ("center", "normal"))
+                inside = lambda p, C=C[:2], N=N: (p[..., :2] - C) @ N < 0.03
+            new = self.S.put(torch.from_numpy(pic).cuda().float() / 255, s["pos"], s["head"], room.prompt if room else self.text(s["zone"], shop=True), s["zone"],
+                             inside=inside, sky=not room, **({"eye": s["pos"][2]} if room else {}))
+            for f in mem.frames:
+                f.spot = s["spot"] if f.spot == new["spot"] else f.spot
+            self.say(f"{s['name']} {s['spot']} measured, its distances were missing")
+        self.save()
+
     # ------------------------------------------------------------------ result
     def near(self, p, reach: float = 27.0) -> None:
         """Leave only the places round `p` on the card: thirty of them and the painter don't fit together."""
@@ -548,6 +595,8 @@ def main(spec, out, what="all", seed=0, drop=""):
             if again := [int(v[:-1]) for v in drop.split(",") if v.endswith("m")]:                       # m: only measured again, before anything is painted next to it
                 B.again(again)
             say(f"places {drop} taken out")
+        if what == "missing":
+            use(first); B.missing(); return
         if what == "again":
             use(first); B.again(); return
         have = {(s["zone"], s["name"]) for s in B.placed}
