@@ -67,6 +67,13 @@ def fill_holes(rgb: torch.Tensor, known: torch.Tensor, depth: torch.Tensor | Non
     return _push_pull(rgb, m, levels)
 
 
+def fill_round(rgb: torch.Tensor, known: torch.Tensor) -> torch.Tensor:
+    """fill_holes for a full circle: its left and right ends are neighbours."""
+    n = known.shape[1]
+    turn = lambda t: torch.cat([t[:, -n // 2:], t, t[:, :n // 2]], 1)
+    return torch.where(known[..., None], rgb, fill_holes(turn(rgb), turn(known))[:, n // 2: n // 2 + n])
+
+
 def _push_pull(rgb: torch.Tensor, m: torch.Tensor, levels: int) -> torch.Tensor:
     v, a = [rgb.permute(2, 0, 1)[None] * m], [m]
     while len(v) <= levels and max(v[-1].shape[-2:]) > 1:

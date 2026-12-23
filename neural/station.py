@@ -19,6 +19,7 @@ from .memory import FEATHER, fill_holes, look_pose, pixel_rays
 
 G = 8       # depth solve works on every 8th pixel
 LAYERS = 9  # and lets this many depth layers move separately,
+KERB = 0.035    # log step in height that is no longer the same ground: 6 cm at eye height
 STIFF = 4.0 # at this price for squashing or stretching the depth between them
 REDRAW = ("Finish this 360 degree street view panorama. The blurred parts show what is really there: redraw them in sharp detail with "
           "exactly the same layout, objects and colours. Replace flat grey areas with the rest of the same place. Keep the sharp parts "
@@ -69,6 +70,14 @@ def solve_depths(z: torch.Tensor, cams: torch.Tensor, K: torch.Tensor, eye: floa
     floor = (nr[..., 2].abs() / nr.norm(dim=-1).clamp(min=1e-9) > 0.97) & (p[..., 2] < -0.3 * eye) & (p[..., :2].norm(dim=-1) < 14)
     fl = torch.where(floor, torch.log((-p[..., 2]).clamp(min=0.05)) - np.log(eye), 0.0)
     fl_ok = floor & (fl.abs() < 0.7)
+    # The eye stands `eye` metres above the ground at its feet. A pavement behind a kerb is flat too, but higher: pressing it down onto the road
+    # moves every shop on it away by 8 percent. So only what a view puts level with its nearest ground counts as floor.
+    flat_r = p[..., :2].norm(dim=-1)
+    for i in range(n):
+        m = fl_ok[i]
+        if int(m.sum()) > 40:
+            close = m & (flat_r[i] <= torch.quantile(flat_r[i][m], 0.3))
+            fl_ok[i] = m & ((fl[i] - fl[i][close].median()).abs() < KERB)
     if mem_z is not None:
         mz = mem_z[:, G // 2::G, G // 2::G]
         mk = torch.isfinite(mz) & torch.isfinite(zs)
@@ -82,13 +91,18 @@ def solve_depths(z: torch.Tensor, cams: torch.Tensor, K: torch.Tensor, eye: floa
         return torch.stack([u.expand_as(ld_), v.expand_as(ld_), (torch.nan_to_num(ld_, nan=5.0) / 2.5 - 1).clamp(-1, 1)], -1)[:, None]
     up = lambda at: F.grid_sample(P, at, mode="bilinear", align_corners=True)[:, 0, 0] + c[:, 0]
     small = cell(ld)
+    level = cams[:, 2, 2].abs() < 0.1
+    leads, follows = (level[I] & ~level[J])[:, None, None], (level[J] & ~level[I])[:, None, None]
     rob = lambda e, s: (e * e / (e * e + s * s))
     m = lambda x, k: (x * k).sum() / k.sum().clamp(min=1)
     with torch.enable_grad():
         for it in range(steps):
             s = 0.4 if it < steps // 3 else 0.12
             S = up(small)
-            loss = m(rob(diff + S[I] - pick(S), s), both) + 0.3 * m(rob(fl + S, s), fl_ok)
+            # level views see things down to the ground they stand on; the slanted ones follow them and never pull them along
+            a = torch.where(leads, S[I].detach(), S[I])
+            b = torch.where(follows, pick(S).detach(), pick(S))
+            loss = m(rob(diff + a - b, s), both) + 0.3 * m(rob(fl + S, s), fl_ok)
             if mem_z is not None and bool(mk.any()):
                 loss = loss + 1.0 * m(rob(md + S, s), mk)
             loss = loss + 0.5 * ((P[..., 1:] - P[..., :-1]) ** 2).mean() + 0.5 * ((P[..., 1:, :] - P[..., :-1, :]) ** 2).mean() \
