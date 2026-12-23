@@ -1,58 +1,77 @@
 {
  "P1": {
-  "interim": true,
-  "why": "So far: 40 of 40 views the same on the return (start, shop, bathroom, café, laundry); 152 of 152 on the passes in between. Verdict waits for the judge",
+  "add": ". Looked through by the gatekeeper: all 40 pairs of the return and the pictures after 30 minutes agree",
   "evidence": [
-   "out/run2/walk/pictures/return_start.jpg",
-   "out/run2/walk/pictures/return_hardware_shop.jpg",
-   "out/run2/walk/pictures/return_restroom.jpg",
-   "out/run2/walk/pictures/return_cafe.jpg",
-   "out/run2/walk/pictures/return_laundry.jpg"
-  ]
- },
- "P3": {
-  "interim": true,
-  "why": "So far: 4 of 4 doors as left on the return and 4 of 4 after 30 minutes. Whether each opened door also looks open waits for the judge",
-  "evidence": [
-   "out/run2/walk/play/events.jsonl"
-  ]
- },
- "P4": {
-  "interim": true,
-  "why": "So far: after 5.4 minutes 40 of 40 views the same and 4 of 4 doors as left; after 30.3 minutes 24 of 24 views and 4 of 4 doors. The 20 things wait for the judge",
-  "evidence": [
-   "out/run2/walk/pictures/return_start.jpg",
-   "out/run2/walk/pictures/return_hardware_shop.jpg",
-   "out/run2/walk/pictures/return_restroom.jpg",
+   "out/run2/jw/walk/pictures/return_start.jpg",
+   "out/run2/jw/walk/pictures/return_hardware_shop.jpg",
+   "out/run2/jw/walk/pictures/return_restroom.jpg",
+   "out/run2/jw/walk/pictures/return_cafe.jpg",
+   "out/run2/jw/walk/pictures/return_laundry.jpg",
    "out/run2_after30.jpg"
   ]
  },
- "E1": {
-  "interim": true,
-  "why": "So far: hand-written shapes drawn on the street 0 times, painted figures 247,217 times (35,585 cars, 211,632 people). Verdict waits for the judge",
+ "C2": {
+  "verdict": "not tested",
+  "why": "The lap closes: past 7 of 7 corners and street middles and back, 8 of 8 views at the start the same. The rooms are the open part: café and laundry stand free, but shop and bathroom overlap by about 3.7 of the bathroom's 8 m² (rough, measured from their own pictures, `sim/rooms_fit.py`)",
   "evidence": [
-   "out/run2/walk/play/events.jsonl"
+   "out/run2/jw/walk/pictures/return_start.jpg",
+   "out/run2_rooms.jpg"
   ]
  },
- "C2": {
-  "interim": true,
-  "why": "So far: past 7 of 7 corners and street middles and back at the start, 8 of 8 views there the same. Whether the rooms fit inside their buildings needs a look",
+ "P2": {
+  "add": ". By eye that one is a false alarm: on the return a passer-by stands in front of the trash can; after 30 minutes and after the reload it is there, unchanged, 20 of 20",
   "evidence": [
-   "out/run2/walk/pictures/return_start.jpg"
+   "out/run2/jw/walk/pictures/twenty_things.jpg",
+   "out/run2/p2_changed.jpg"
+  ]
+ },
+ "P4": {
+  "why": "After 5.4 minutes out of sight: 40 of 40 views the same, 4 of 4 doors as left, 19 of 20 things. After 30.3 minutes: 24 of 24 views, 4 of 4 doors, 20 of 20 things. The one missing thing is the false alarm of P2: a passer-by in front of the trash can",
+  "evidence": [
+   "out/run2/jw/walk/pictures/return_start.jpg",
+   "out/run2/jw/walk/pictures/return_hardware_shop.jpg",
+   "out/run2/jw/walk/pictures/return_restroom.jpg",
+   "out/run2/jw/walk/pictures/twenty_things.jpg",
+   "out/run2_after30.jpg",
+   "out/run2/p2_changed.jpg"
+  ]
+ },
+ "P5": {
+  "why": "Saved, quit, loaded in a new process, walked to the end without a crash. 87 of 88 views the same, 4 of 4 doors as left, 20 of 20 things. The one view, start 315 degrees, is over the limit by a hair (21% gone, limit 20%): by eye the street is the same, only a red car that drove there on the first visit is elsewhere",
+  "evidence": [
+   "out/run2/jw/walk/pictures/return_start.jpg",
+   "out/run2/jw/walk/pictures/twenty_things.jpg",
+   "out/run2/p5_changed.jpg",
+   "out/run2/walk/reload/process.json"
   ]
  },
  "C1": {
-  "interim": true,
-  "why": "So far: 4 of 4 closed doors held. The other 12 tries at walls and furniture wait for the judge",
+  "add": ". The two are bare walls close up, in the shop and in the bathroom. By eye the wall is still in front of him at the end of both, so the measured distance to a bare wall is the likely fault, not proven",
   "evidence": [
-   "out/run2/walk/play/events.jsonl"
+   "out/run2/jw/walk/pictures/walked_into.jpg",
+   "out/run2/went_through.jpg"
   ]
  },
- "M1": {
-  "interim": true,
-  "why": "So far: no network in the whole walk of 61.3 minutes. Verdict waits for the reload",
+ "E2": {
+  "verdict": "fail",
+  "why": "The return (P1, P2, P3) was not tested: only 6 minutes were left for the second district, enough for the first visit. C1 fails by the numbers: 11 tries, stopped by something 7 times (10 needed), went through 2 (a bathroom wall and the shop front), 2 of 2 closed doors held. Those two have not been checked by eye. No hand-written shape was drawn",
   "evidence": [
-   "out/run2/walk/play/process.json"
+   "out/run2/jw/second/report.md",
+   "out/run2/jw/second/pictures/walked_into.jpg"
+  ],
+  "run": "run 2, `rc2` (a92e70e), `calder5_live`"
+ },
+ "M1": {
+  "add": ". P2 and P5 are the false alarms described in their rows",
+  "evidence": [
+   "out/run2/walk/play/process.json",
+   "out/run2/walk/reload/process.json"
+  ]
+ },
+ "K2": {
+  "evidence": [
+   "out/run2/walk/play/process.json",
+   "out/run2/jw/walk/pictures/timeline.jpg"
   ]
  }
 }
