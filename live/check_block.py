@@ -17,18 +17,19 @@ places=[(*q["pos"][:2], q["zone"]) for q in json.load(open(src+"/spots.json"))]
 held=limit(w, places)
 s=Scout(types.SimpleNamespace(w=w), places, rooms=rooms, streets=streets); path=[]; n=0
 print("start", np.round(w.player.pos,2), "yaw", round(math.degrees(w.player.yaw)))
-last=None
+last,was=None,0
 for f,turn,use in s.run():
     n+=1
-    if n>900: print("too long"); break
+    if n>(900 if not streets else 2500): print("too long"); break
     for i in range(8): w.step(dict(forward=f, yaw_delta=math.radians(turn)/8, interact=use and i==0),1/24)
     path.append((w.player.pos[0],w.player.pos[1],w.player.room_id or 0))
+    if len(s.missed)>was: was=len(s.missed); print(n,"stood at",np.round(w.player.pos,2),"room",w.player.room_id)
     if use: print(n,"used door at",np.round(w.player.pos,2),dict(w.state))
     if w.player.room_id!=last: last=w.player.room_id; print(n,"now in",last,np.round(w.player.pos,2))
 print(n,"chunks, missed",s.missed,"end",np.round(w.player.pos,2),dict(w.state))
 p=np.array(path)
 import matplotlib; matplotlib.use("Agg"); import matplotlib.pyplot as plt
-fig,ax=plt.subplots(1,2,figsize=(18,9))
+fig,ax=plt.subplots(1,2,figsize=(22,12),width_ratios=(3,1))
 for a,(zone,fld) in zip(ax,((None,w.field()),(5,w.field(5)))):
     v=np.array([k for k,x in fld._voxels.items()]); s_=fld.voxel_size
     v=v*s_ ; hi=(v[:,2]>.4)&(v[:,2]<1.8); lo=(v[:,2]<.25)
@@ -38,5 +39,9 @@ for a,(zone,fld) in zip(ax,((None,w.field()),(5,w.field(5)))):
         x,y=np.meshgrid(np.arange(-40,40,.1),np.arange(-40,40,.1)); a.contour(x,y,r.off(np.stack([x,y],-1))[0].reshape(x.shape),[0],colors="orange")
     for d in w.affordances.items.values(): l=np.array(d.leaf); a.plot(l[:2,0],l[:2,1],"m-",lw=3)
     a.set_aspect("equal"); a.set_title(str(zone))
-ax[0].set_xlim(-40,5); ax[0].set_ylim(-35,10); ax[1].set_xlim(-16,-4); ax[1].set_ylim(-8,6)
+q=np.array([v[:2] for v in places]); lo,hi_=q.min(0)-14,q.max(0)+14; ax[0].set_xlim(lo[0],hi_[0]); ax[0].set_ylim(lo[1],hi_[1])
+r=np.array([v[:2] for v in places if v[2]==5] or [(0,0)]).mean(0); ax[1].set_xlim(r[0]-7,r[0]+7); ax[1].set_ylim(r[1]-7,r[1]+7)
+from scipy.ndimage import label; from live.ground import Ground
+g=Ground(w.field(None)); parts,n_=label(g.free); at=[parts[c] if (c:=g.snap(v)) else 0 for v in places if v[2] not in held]; print("places in one piece of ground:", all(v==at[0] for v in at), at)
+x,y=np.argwhere(g.free & (parts!=at[0])).T; ax[0].scatter((x+g.lo[0]+.5)*.25,(y+g.lo[1]+.5)*.25,s=2,c="red")
 plt.savefig(src+"/plan.jpg",dpi=70,bbox_inches="tight")
