@@ -3,7 +3,7 @@
 python live/show_detail.py paint <street folder> <run folder> <cache folder> <frame or a-b> ...      draws and keeps the painted pictures
 python live/show_detail.py sheet <run folder> <cache folder> <out.jpg> <frame:x:y:title> ...           shown | with detail | the painting, crops of 520 x 330
 python live/show_detail.py pick <run folder> <out folder> <seed> <how many>                           ten second windows as the vote draws them (eval/vote.py), at random; nobody picks one
-python live/show_detail.py clips <run folder> <cache folder> <out folder>                             those windows as before/<name>.mp4 and after/<name>.mp4, compressed like the voting clips
+python live/show_detail.py clips <run folder> <cache folder> <out folder> [name of the version: after]  those windows as before/<name>.mp4 and after/<name>.mp4, compressed like the voting clips
 python live/show_detail.py film <run folder> <cache folder> <out.mp4> <a-b>                           shown on the left, with detail on the right
 
 The recorded frames went through the lens already; in the game the detail is added before it. Where people stood is not recorded, so here only the comparison of the
@@ -142,24 +142,28 @@ def pick(run, out, seed, many):
 
 
 @torch.no_grad()
-def clips(run, cache, out):
+def clips(run, cache, out, version="after", only=None):
     sys.path.insert(0, str(ROOT / "eval"))
     from vote import write
-    torch.set_num_threads(16); cv2.setNumThreads(8); poses, K = run_of(run)
+    k = len(os.sched_getaffinity(0)); torch.set_num_threads(k); cv2.setNumThreads(k); poses, K = run_of(run)
     for c in json.loads((out / "windows.json").read_text())["clips"]:
         want = sorted(set(c["frames"]))
+        if only and c["name"] != only: continue
         if not all((cache / f"{n}.npz").exists() for n in want): print(c["name"], "isn't painted yet"); continue
         f, d, r = shown(run, set(want)), maker(K), {}
-        for n in want: r[n] = d.one(torch.from_numpy(f[n]), painted(cache, n), poses[n]).numpy()
-        for side, x in (("before", f), ("after", r)): (out / side).mkdir(exist_ok=True); write([x[n] for n in c["frames"]], out / side / f"{c['name']}.mp4")
+        for n in want: r[n] = d.one(torch.from_numpy(f[n]), painted(cache, n), poses[n]).numpy(); len(r) % 20 or print(time.strftime("%T"), c["name"], len(r), "of", len(want), flush=True)
+        for side, x in ((("before", f),) if version == "after" else ()) + ((version, r),): (out / side).mkdir(exist_ok=True); write([x[n] for n in c["frames"]], out / side / f"{c['name']}.mp4")
         print(c["name"], f"detail covers {100 * np.mean(d.share):.0f}% of the picture on average, {100 * min(d.share):.0f} to {100 * max(d.share):.0f}%", flush=True)
-        cv2.imwrite(str(cache / f"{c['name']}.jpg"), np.vstack([np.hstack([cv2.resize(x[c["frames"][k]], (800, 440), interpolation=cv2.INTER_AREA) for x in (f, r)]) for k in (20, 100, 180, 235)])[..., ::-1])
+        old = []
+        if version != "after" and (out / "after" / f"{c['name']}.mp4").exists():
+            film = cv2.VideoCapture(str(out / "after" / f"{c['name']}.mp4")); old = [{n: film.read()[1][..., ::-1] for n in c["frames"]}]
+        cv2.imwrite(str(cache / f"{c['name']}_{version}.jpg"), np.vstack([np.hstack([cv2.resize(x[c["frames"][k]], (800, 440), interpolation=cv2.INTER_AREA) for x in (f, r, *old)]) for k in (20, 100, 180, 235)])[..., ::-1])
 
 
 if __name__ == "__main__":
     a = sys.argv[2:]
     if sys.argv[1] == "pick": pick(Path(a[0]), Path(a[1]), int(a[2]), int(a[3]))
-    if sys.argv[1] == "clips": clips(Path(a[0]), Path(a[1]), Path(a[2]))
+    if sys.argv[1] == "clips": clips(Path(a[0]), Path(a[1]), Path(a[2]), *a[3:5])
     if sys.argv[1] == "paint": paint(Path(a[0]), Path(a[1]), Path(a[2]), [n for s in a[3:] for n in span(s)])
     if sys.argv[1] == "sheet": sheet(Path(a[0]), Path(a[1]), Path(a[2]), a[3:])
     if sys.argv[1] == "film": film(Path(a[0]), Path(a[1]), Path(a[2]), list(span(a[3])))
