@@ -35,10 +35,11 @@ def _turn(c_from: torch.Tensor, c_to: torch.Tensor, K: torch.Tensor, h: int, w: 
 
 
 def solve_depths(z: torch.Tensor, cams: torch.Tensor, K: torch.Tensor, eye: float, mem_z: torch.Tensor | None = None,
-                 steps: int = 400) -> tuple[torch.Tensor, dict]:
+                 steps: int = 400, room: bool = False) -> tuple[torch.Tensor, dict]:
     """z N H W (camera-z metres, inf = sky) -> the same, with one smooth scale field per view chosen so that all
     views, what memory already holds (mem_z, nan = nothing) and the floor `eye` metres down agree.
 
+    room: there is one floor and no kerb, and the views from which it is seen best are the ones looking down: all views count alike.
     The field also varies with depth, so a palm and the wall behind it can each move to where the others see them."""
     n, H, W = z.shape
     dev = z.device
@@ -75,7 +76,7 @@ def solve_depths(z: torch.Tensor, cams: torch.Tensor, K: torch.Tensor, eye: floa
     flat_r = p[..., :2].norm(dim=-1)
     for i in range(n):
         m = fl_ok[i]
-        if int(m.sum()) > 40:
+        if int(m.sum()) > 40 and not room:
             close = m & (flat_r[i] <= torch.quantile(flat_r[i][m], 0.3))
             fl_ok[i] = m & ((fl[i] - fl[i][close].median()).abs() < KERB)
     if mem_z is not None:
@@ -91,8 +92,8 @@ def solve_depths(z: torch.Tensor, cams: torch.Tensor, K: torch.Tensor, eye: floa
         return torch.stack([u.expand_as(ld_), v.expand_as(ld_), (torch.nan_to_num(ld_, nan=5.0) / 2.5 - 1).clamp(-1, 1)], -1)[:, None]
     up = lambda at: F.grid_sample(P, at, mode="bilinear", align_corners=True)[:, 0, 0] + c[:, 0]
     small = cell(ld)
-    level = cams[:, 2, 2].abs() < 0.1
-    leads, follows = (level[I] & ~level[J])[:, None, None], (level[J] & ~level[I])[:, None, None]
+    level = (cams[:, 2, 2].abs() < 0.1) & (not room)
+    leads, follows = (level[I] & ~level[J])[:, None, None], (level[J] & ~level[I])[:, None, None]      # nobody leads in a room
     rob = lambda e, s: (e * e / (e * e + s * s))
     m = lambda x, k: (x * k).sum() / k.sum().clamp(min=1)
     with torch.enable_grad():

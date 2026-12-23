@@ -23,6 +23,13 @@ TALL, PH, PW = 120.0, 960, 2880         # a plan: degrees from bottom to top, pi
 INSIDE = ("The camera stands inside one small closed room, with its own walls, floor and ceiling all the way round. ")
 ENTRANCE = ("Behind the camera is the front of the shop: a shut glass entrance door between large display windows, with daylight and the street outside. ")
 PRIVATE = ("There are no windows. Behind the camera is one plain shut wooden door. ")
+ROOMY = ("The room is about three metres wide and long, and it is seen from the eye height of a standing adult. ")
+FRONT = ("This is a 360 degree indoor panorama of a shop. Its middle shows the wall at the front of the shop. Put the shop's street entrance there: one shut "
+         "glass door in a painted metal frame, two metres high, its foot on the floor, with a display window beside it; daylight and the street outside show through the "
+         "glass. Keep everything else in the picture exactly the same. ")
+GLASS = ("This is a 360 degree street panorama. Its middle shows the entrance of a shop. Shut the entrance: one closed glass door in its painted frame fills the whole "
+         "doorway from the ground to the top of the frame, with a handle, faint reflections of the street in the glass and the shop dimly behind it. No open door leaf, "
+         "no open doorway. Keep everything else in the picture exactly the same. ")
 SHUT = ("Close the narrow inner door in this photograph. The door is pushed shut into its frame: one flat painted wooden door panel with a small handle fills "
         "the whole doorway from the floor to the top of the frame, facing the camera. The room behind it is hidden, no opening, no light through it. "
         "Keep everything else in the photograph exactly the same. ")
@@ -32,6 +39,16 @@ MEND = ("This is a badly damaged 360 degree street view panorama. Buildings, tre
         "Paint the undamaged photograph of the same place: whole straight buildings, whole trees with straight trunks, whole cars, one even sky with natural "
         "clouds. Keep the same buildings, streets, shops and trees in the same positions with the same colours and light. No people. Seamless "
         "equirectangular panorama, documentary photo. ")
+
+
+def indoor(prompt: str) -> str:
+    """The same order to the painter, for a room."""
+    for a, b in (("street view", "indoor"), (", with one even sky and no", ", with no"), ("whole cars, one even sky with natural clouds", "whole furniture"),
+                 ("building, tree and cloud", "wall, shelf and object"), ("Buildings, trees and clouds", "Walls, shelves and objects"),
+                 ("whole straight buildings, whole trees with straight trunks", "straight walls, whole doors, whole shelves"), ("buildings, streets, shops and trees", "walls, doors, shelves and furniture"),
+                 ("buildings, streets, trees, signs, furniture, parked cars, shadows", "walls, doors, windows, shelves, furniture, signs, shadows")):
+        prompt = prompt.replace(a, b)
+    return prompt + INSIDE
 
 
 def ring(n: int, pitch: float = 0.0) -> list[tuple[float, float]]:
@@ -227,7 +244,7 @@ class Spots:
             if float(torch.isfinite(old).float().mean()) < 0.02:
                 old = None
         eye = float(im.eye if eye is None else eye)
-        z, info = solve_depths(z, torch.stack(cams), K, eye, old)                 # every view on one scale
+        z, info = solve_depths(z, torch.stack(cams), K, eye, old, room=not sky)                 # every view on one scale
         dist, more = whole(z, normal, torch.stack(cams), K, head, eye, old, extra=self.wide(pano, pos, head) if sky else (), outside=sky)       # then one distance for every direction
         info.update({k: v for k, v in more.items() if k not in ("foot", "stand")})
         z = torch.stack([as_view(dist, c, K, im.h, im.w, head) for c in cams])
@@ -277,14 +294,20 @@ class Spots:
                 keep = Memory(); keep.add(pic, torch.full(pic.shape[:2], 10.0, device="cuda"), c2w, im.K, sky=False)
                 return seen_from(keep, pos, head, H, W, TALL)[:2]
             img, known = spread(photo, PH, PW)
-            sky = spread((_dilate(torch.isinf(z), 6)[..., None] * 255).byte().expand(-1, -1, 3), PH, PW)[0][..., 0] > 0.5
+            loose = _dilate(torch.isinf(z), 6)                              # its sky and its people aren't held on to
+            for d in self.detector().detect(photo, queries=["person"], max_side=1280):
+                if "person" in d["label"].lower() and d["score"] > 0.25:
+                    x0, y0, x1, y1 = (int(v) for v in d["box_xyxy"])
+                    if (x1 - x0) * (y1 - y0) < 0.1 * loose.numel():
+                        loose[max(0, y0 - 6):y1 + 8, max(0, x0 - 8):x1 + 8] = True
+            sky = spread((loose[..., None] * 255).byte().expand(-1, -1, 3), PH, PW)[0][..., 0] > 0.5
             lend = spread(photo, PH * 2, PW * 2) if fine else None
         shown = torch.where(known[..., None], img, 0.5)
         best = None
         for s in seeds:
             # its sky isn't held on to: a tower painted above the photo would end where the photo's clouds begin
             b = paint_round(im.painter, shown, _erode(known, 2) & ~sky, PLAIN + RUNS + scene, s)
-            b = redraw(im.painter, b, TIDY + scene, start=1.0, seed=s, win=(60, 180))
+            b = redraw(im.painter, b, TIDY + scene, start=1.0, seed=s, win=(60, 180), hold=None if photo is None else _erode(known & ~sky, 20))
             off, moved = self.horizon(b, pos, head)[0], 0.0
             if photo is None:
                 b, moved = self.straight(b, pos, head, TIDY + scene, s)
@@ -329,16 +352,41 @@ class Spots:
         off[:, n[:, 1].abs() > 0.3] = 9.0                                              # upright planes only
         return float((off < 0.02).float().mean(0).max())
 
+    def repaint(self, pano, prompt: str, half: float, tall: float, far: float, seed: int = 0):
+        """Paint the middle of a panorama again and hold the rest: `half` metres to each side and up to `tall` metres, on a wall `far` metres ahead."""
+        H, W = pano.shape[:2]
+        a, up, down = math.degrees(math.atan(half / far)), math.degrees(math.atan((tall - 1.65) / far)), math.degrees(math.atan(1.65 / far))
+        lat, lon = (0.5 - (torch.arange(H, device=pano.device) + 0.5) / H) * TALL, ((torch.arange(W, device=pano.device) + 0.5) / W - 0.5) * 360
+        free = ((lat < up + 1.5) & (lat > -down - 1.5))[:, None] & (lon.abs() < a + 1.5)[None]
+        self.im.painter.encode([prompt])
+        return redraw(self.im.painter, pano, prompt, start=1.0, seed=seed, win=(60, 180), hold=~free)
+
+    def detector(self):
+        from world.affordances import GroundingDinoDetector
+        if not hasattr(self, "eye"):
+            self.eye = GroundingDinoDetector(device="cuda", local_files_only=True)
+        return self.eye
+
+    def has_door_behind(self, pano, pos, head) -> bool:
+        pic = (self.view(pano, pos, head, head + 180) * 255 + 0.5).clamp(0, 255).byte()
+        w, h = pic.shape[1], pic.shape[0]
+        for d in self.detector().detect(pic, queries=["glass entrance door", "door"], max_side=1280):
+            x0, y0, x1, y1 = d["box_xyxy"]
+            if "door" in d["label"].lower() and d["score"] > 0.3 and 0.2 * w < (x0 + x1) / 2 < 0.8 * w and x0 > 4 and x1 < w - 4 and y1 - y0 > 0.3 * h:
+                return True
+        return False
+
     @torch.no_grad()
     def shut(self, photo, seeds=range(6), enough: float = 0.85):
         """The photo of a room with its inner door closed. A closed door is the state every door starts in; what lies behind it is a place of its own."""
-        from world.affordances import GroundingDinoDetector
-        eye = GroundingDinoDetector(device="cuda", local_files_only=True)
+        eye = self.detector()
         found = [d for d in eye.detect(photo, queries=["doorway", "open door"], max_side=1280) if "door" in d["label"].lower()]
         x = photo[:photo.shape[0] // 16 * 16, :photo.shape[1] // 16 * 16].float() / 255
+        self.inner = None                                                              # where the inner door is, degrees left of the middle of the photo
         if not found:
             self.say("no inner door in the photo"); return photo
         box = max(found, key=lambda d: d["score"])["box_xyxy"]
+        self.inner = math.degrees(math.atan2(self.im.K[0, 2] - (box[0] + box[2]) / 2, self.im.K[0, 0]))
         self.im.painter.encode([SHUT])
         x0, y0, x1, y1 = (int(v) for v in box)
         m = torch.zeros(x.shape[:2], dtype=torch.bool, device=x.device)
@@ -363,10 +411,8 @@ class Spots:
         from live.plan360 import PLAIN, paint_round, seen_from
         from .memory import Memory
         im, t0 = self.im, time.time()
-        plain = PLAIN.replace("street view", "indoor") + INSIDE + (PRIVATE if private else ENTRANCE) + scene
-        tidy = TIDY.replace("street view", "indoor").replace(", with one even sky and no", ", with no").replace("building, tree and cloud", "wall, shelf and object")
-        tidy = tidy.replace("buildings, streets, trees, signs, furniture, parked cars, shadows", "walls, doors, windows, shelves, furniture, signs, shadows") + INSIDE + scene
-        im.painter.encode([plain, tidy, ENLARGE])
+        plain, tidy = indoor(PLAIN) + (PRIVATE + ROOMY if private else ENTRANCE) + scene, indoor(TIDY) + scene
+        im.painter.encode([plain, tidy, ENLARGE, FRONT])
         img, known = torch.full((PH, PW, 3), 0.5, device="cuda"), torch.zeros(PH, PW, dtype=torch.bool, device="cuda")
         lend = None
         if photo is not None:
@@ -387,6 +433,12 @@ class Spots:
             if cost <= most:
                 break
         _, b, s, bad, see, moved = best
+        if not private and not self.has_door_behind(b, pos, head):
+            back = torch.roll(b, PW // 2, 1)                                        # the wall behind the camera comes to the middle
+            wide = float(np.clip(np.median(see[[11, 12, 13]]), 0.8, 4.0))
+            back = self.repaint(back, FRONT, 1.1, 2.3, wide, s)
+            b = torch.roll(back, -(PW // 2), 1)
+            self.say(f"front door painted into the wall behind, {wide:.1f} m away: {'seen' if self.has_door_behind(b, pos, head) else 'NOT seen'}")
         if lend is not None and moved:
             lend = tuple(torch.roll(t, -2 * round(moved / TALL * PH), 0) for t in lend)
         big = enlarge(im.painter, b, 2, 0.7, s, lend=lend)
@@ -397,19 +449,22 @@ class Spots:
 
     @torch.no_grad()
     def along(self, pos, head, scene, seeds=(0, 1, 2), zone=None, allow_sky=True, sure: float = 0.35, passes: int = 1, fine: bool = False,
-              enough: float = 80.0, hide=None, words: str = "", inside=None, firm: float = 0.6) -> dict:
+              enough: float = 80.0, hide=None, words: str = "", inside=None, firm: float = 0.6, room: bool = False, fix=None) -> dict:
         """The next spot, painted from what memory shows there. The first try that still shows the same buildings is kept, or the best of them.
         sure: memory stretched more than this isn't shown at all. hide(points H W 3) -> bool: remembered things that must not stand here,
         such as a wall across a street that is known to be open. fine: enlarge the result, which takes most of the time.
-        firm: whatever memory shows sharper than this, such as a shop front nearby, is held as it is and only blended in."""
+        firm: whatever memory shows sharper than this, such as a shop front nearby, is held as it is and only blended in. room: it is indoors.
+        fix(picture) -> picture: a last change to the picture before it is enlarged and stored."""
         im, t0 = self.im, time.time()
+        # a room is only moved up or down a little: called damaged, it would be painted full of rubble
+        mend, tidy = (indoor(p) + words + scene if room else p + words + scene for p in ((TIDY, TIDY) if room else (MEND, TIDY)))
         img, known, sky, good = surround(im.mem, pos, head, sure, allow_sky, hide, floor=pos[2] - im.eye, firm=firm)
-        im.painter.encode([MEND + words + scene, TIDY + words + scene, ENLARGE])
+        im.painter.encode([mend, tidy, ENLARGE])
         torn, best, tried = fill_round(img, known), None, []
         for s in seeds:
             b = torn
             for i in range(passes):
-                b = redraw(im.painter, b, (TIDY if i else MEND) + words + scene, start=1.0, seed=s + 10 * i, win=(60, 180), hold=good if firm < 1 else None)
+                b = redraw(im.painter, b, tidy if i else mend, start=1.0, seed=s + 10 * i, win=(60, 180), hold=good if firm < 1 else None)
             like, bad = self.same(torn, known, b, TALL, sky), self.broken(b)
             tried.append((round(like["same"]), round(like["worst"]), bad))
             score = 0.5 * like["same"] + 0.5 * like["worst"] - (0.0 if np.isnan(bad) else 3 * bad)
@@ -418,7 +473,8 @@ class Spots:
             if like["worst"] >= enough and not bad > 3:
                 break
         _, b, like, bad = best
+        b = b if fix is None else fix(b)
         pano = enlarge(im.painter, b, 2, 0.7, seeds[0]) if fine else b
         self.made.append((np.asarray(pos, float), float(head), pano))
         return {"torn": torn, "firm": good, "plan": b, "pano": pano, "same": like["same"], "worst": like["worst"], "worst_at": like["at"], "broken": bad, "tried": tried,
-                **self.put(pano, pos, head, scene, zone, inside=inside), "seconds": time.time() - t0}
+                **self.put(pano, pos, head, scene, zone, inside=inside, sky=not room), "seconds": time.time() - t0}

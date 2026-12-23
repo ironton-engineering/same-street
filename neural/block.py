@@ -27,11 +27,11 @@ import numpy as np
 import torch
 
 from .memory import Memory, fill_holes, look_pose, pixel_rays
-from .spot import Spots, surround
+from .spot import GLASS, Spots, surround
 
 EYE = 1.65
 CROSS = ("Standing in the middle of a crossroads: two streets meet here at a right angle and each of them runs straight on. ")
-DOOR = 2.05         # metres, the usual height of a door
+DOOR = 2.1          # metres, the usual height of a door
 ROAD = 3.0          # nothing may stand within this many metres of a street's centre line
 
 
@@ -70,7 +70,11 @@ class Block:
 
     # ------------------------------------------------------------------ text
     def text(self, zone: int, corner: bool = False) -> str:
-        a = self.zones[zone]
+        a, m = self.zones[zone], self.zones[zone].visual_meta
+        if zone in self.refs and not corner:                                # a picture says most of it. Told more, the painter puts the picture's street on a cellar
+            under = re.sub(r"^Standing (in the middle of|on) (an? )?", "", m["underfoot"]).rstrip(".")
+            return (f"A wide {under}, seen from eye height in the middle of the road. Along its pavements stand {m['buildings']}. "
+                    f"{self.router.outdoor_lighting} The street is quiet and empty.")
         t = self.router.route(room_id=None, pos_xyz=a.center_xyz, yaw=0.0, action_intent="")["prompt_station"]
         shop = next((b.facade_caption for b in self.ir.enterable_buildings if a.kind == "street" and b.street_index == self.streets.index(a) and zone not in self.refs), "")
         if shop:                                                            # a street without a picture still has to show its shop
@@ -118,7 +122,12 @@ class Block:
         a = self.streets[i]
         head = (90.0 if self.flat[i] else 90.0) if photo is not None else (0.0 if self.flat[i] else 90.0)
         o = self.S.first(photo, (0.0, 0.0, EYE), head, self.text(a.zone_id), seeds=range(4), zone=a.zone_id, place=self.corner_or_middle(i, head))
-        return self.note(o, a.zone_id, f"street{i + 1}")
+        self.note(o, a.zone_id, f"street{i + 1}")
+        # what stands near changes quickly as one walks past it: one and a half times its distance is as far as one picture reaches
+        near = float(np.percentile(self.S.sight(o["pano"], o["pos"], o["head"], 10.0), 15))
+        self.placed[-1]["step"] = float(np.clip(1.5 * near, 4.5, 8.0))
+        self.say(f"street {i + 1}: the nearest walls are {near:.1f} m away, steps of {self.placed[-1]['step']:.1f} m")
+        return o
 
     def note(self, o: dict, zone: int, name: str) -> dict:
         from PIL import Image
@@ -129,12 +138,13 @@ class Block:
         return o
 
     def stops(self) -> list[tuple[int, tuple[float, float], bool]]:
-        """Every place on the loop: street, position, is it a corner. Three steps from the middle of a street to its corner."""
-        out = []
+        """Every place on the loop: street, position, is it a corner. Three steps from the middle of a street to its corner, more where walls are near."""
+        out, step = [], {s["zone"]: s["step"] for s in self.placed if "step" in s}
         for i, a in enumerate(self.streets):
             m, half = np.array(a.center_xyz[:2]), (self.x[1] if self.flat[i] else self.y[1])
             d = np.array([1.0, 0.0]) if self.flat[i] else np.array([0.0, 1.0])
-            out += [(i, tuple(m + d * half * k / 3), False) for k in (-2, -1, 0, 1, 2)]
+            n = math.ceil(half / step.get(a.zone_id, 8.0) - 0.01)
+            out += [(i, tuple(m + d * half * k / n), False) for k in range(1 - n, n)]
         out += [(0 if y == self.y[0] else 2, (x, y), True) for x in self.x for y in self.y]
         return out
 
@@ -152,22 +162,22 @@ class Block:
             near = min(depth, key=lambda q: math.dist(q, p))
             zone = self.streets[i].zone_id
             along = 0.0 if self.flat[i] else 90.0
+            if have(p):                                                     # a place in front of a door stands here already
+                depth[p] = 1; continue
             o = self.S.along((*p, EYE), along, self.text(zone, corner), zone=zone, hide=self.in_a_street)
             self.note({**o, "pos": (*p, EYE), "head": along}, zone, f"street{i + 1}{'_corner' if corner else ''}")
             depth[p] = depth[near] + 1
             self.save()
 
     # ------------------------------------------------------------------ doors and rooms
-    def find_door(self, frames, queries, wants=lambda c, n: True, size=((0.6, 2.6), (1.7, 3.2)), least: float = 0.25):
-        """The best door in these pictures: a flat upright thing of a door's size, measured by a plane through its own points and its frame."""
-        from world.affordances import GroundingDinoDetector
-        if not hasattr(self, "eye"):
-            self.eye = GroundingDinoDetector(device="cuda", local_files_only=True)
+    def find_door(self, frames, queries, wants=lambda c, n: True, size=((0.6, 2.6), (1.7, 3.2)), least: float = 0.25, every: bool = False):
+        """The best door in these pictures: a flat upright thing of a door's size, measured by a plane through its own points and its frame.
+        every: all of them, one entry per picture it is seen in."""
         found = []
         for f in frames:
             h, w = f.depth.shape
             rays = pixel_rays(f.K, h, w) @ f.c2w[:3, :3].T
-            for det in self.eye.detect(f.rgb, queries=queries, max_side=1280):
+            for det in self.S.detector().detect(f.rgb, queries=queries, max_side=1280):
                 if "door" not in det["label"].lower() or det["score"] < least:
                     continue
                 x0, y0, x1, y1 = (float(v) for v in det["box_xyxy"])
@@ -195,17 +205,19 @@ class Block:
                 l, r, top, foot = hit(x0, (y0 + y1) / 2), hit(x1, (y0 + y1) / 2), hit((x0 + x1) / 2, y0), hit((x0 + x1) / 2, y1 - 1)
                 wide, tall, c = float((l - r)[:2].norm()), float(top[2]), ((l + r) / 2)[:2]
                 far = float((c - eye[:2]).norm())
+                up, down = (float(r[2] / r[:2].norm()) for r in (rays[min(h - 1, max(0, int(v))), min(w - 1, max(0, int((x0 + x1) / 2)))] for v in (y0, y1 - 1)))
+                rise = float(eye[2]) * (1 - up / down) if down < -0.1 and y1 < h - 4 else tall       # its foot is on the floor: from angles alone, however far it is
                 look = float((eye[:2] - c) @ n) / max(far, 1e-3)
                 if not (size[0][0] < wide < size[0][1] and size[1][0] < tall < size[1][1] and -0.6 < float(foot[2]) < 0.6 and look > 0.25):
                     continue
                 c, n = c.cpu().numpy(), n.cpu().numpy()
                 if wants(c, n):
                     found.append({"center": [float(c[0]), float(c[1]), tall / 2], "normal": [float(n[0]), float(n[1])], "half_width": wide / 2, "height": tall,
-                                  "label": det["label"], "score": float(det["score"]), "far": far, "spot": f.spot})
+                                  "label": det["label"], "score": float(det["score"]), "far": far, "spot": f.spot, "rise": rise})
         # one door is seen in several pictures: they vote together
         for d in found:
             d["votes"] = sum(e["score"] for e in found if math.dist(d["center"][:2], e["center"][:2]) < 0.7)
-        return max(found, key=lambda d: d["votes"] + d["score"] - 0.02 * d["far"], default=None)
+        return found if every else max(found, key=lambda d: d["votes"] + d["score"] - 0.02 * d["far"], default=None)
 
     def spot_frames(self, pred):
         return [f for f in self.S.im.mem.frames if f.spot is not None and abs(float(f.c2w[2, 2])) < 0.1 and pred(f)]
@@ -228,11 +240,18 @@ class Block:
         look again from there."""
         i = int(room.visual_meta["street_index"])
         c, n = np.array(door["center"][:2]), np.array(door["normal"])
-        p, zone = c + 4.5 * n, self.streets[i].zone_id
-        o = self.S.along((*p, EYE), math.degrees(math.atan2(-n[1], -n[0])) % 360, self.text(zone), zone=zone, hide=self.in_a_street, fine=True)
-        self.note({**o, "pos": (*p, EYE), "head": math.degrees(math.atan2(-n[1], -n[0])) % 360}, zone, f"street{i + 1}_door")
+        p, zone, look = c + 4.5 * n, self.streets[i].zone_id, math.degrees(math.atan2(-n[1], -n[0])) % 360
+        a = np.array(min((s["pos"][:2] for s in self.placed if s["zone"] == zone), key=lambda q: math.dist(q, p)))
+        hops = math.ceil(math.dist(a, p) / 9.0)
+        for k in range(1, hops):                                            # no further than 9 m from one place to the next
+            q, along = a + (p - a) * k / hops, 0.0 if self.flat[i] else 90.0
+            o = self.S.along((*q, EYE), along, self.text(zone), zone=zone, hide=self.in_a_street)
+            self.note({**o, "pos": (*q, EYE), "head": along}, zone, f"street{i + 1}_way")
+        close = lambda b: self.S.repaint(b, GLASS, door["half_width"] + 0.3, 2.4, 4.5)
+        o = self.S.along((*p, EYE), look, self.text(zone), zone=zone, hide=self.in_a_street, fine=True, fix=close)
+        self.note({**o, "pos": (*p, EYE), "head": look}, zone, f"street{i + 1}_door")
         near = lambda c_, n_: math.dist(c_, c) < 2.5 and float(n_ @ n) > 0.7
-        d = self.find_door(self.S.around(o["pano"], o["dist"], (*p, EYE), math.degrees(math.atan2(-n[1], -n[0])) % 360, o["spot"]), ["glass entrance door", "shop door"], near)
+        d = self.find_door(self.S.around(o["pano"], o["dist"], (*p, EYE), look, o["spot"]), ["glass entrance door", "shop door"], near)
         self.say(f"{room.slug}: from {door['far']:.0f} m the door was at {np.round(c, 1)}, from {4.5} m it is " + ("not found, first place kept" if d is None else f"at {np.round(d['center'][:2], 1)}"))
         return d or door
 
@@ -246,20 +265,32 @@ class Block:
         into = math.degrees(math.atan2(-out[1], -out[0]))
         o = S.room(photo, (0.0, 0.0, EYE), 0.0, room.prompt, private=private, zone=room.zone_id, store=False)
         # measured on its own first, in a memory of its own, standing at the origin and looking along +x
-        mem = S.im.mem
+        mem, any_size = S.im.mem, ((0.5, 4.5), (1.5, 4.6))
         S.im.mem = Memory()
         dist = S.put(o["pano"], (0.0, 0.0, EYE), 0.0, room.prompt, room.zone_id, sky=False)["dist"]
         views = S.around(o["pano"], dist, (0.0, 0.0, EYE), 0.0)
-        away = lambda c_, n: c_[0] < 0.5 * math.hypot(*c_)                  # more than 60 degrees from where the picture looks: there it would be in it
-        own = None
-        for ask in (["wooden door", "door"],) if private else (["glass entrance door"], ["door", "shop door"]):
-            own = own or self.find_door(views, ask, away, size=((0.5, 2.8), (1.5, 3.4)), least=0.2)
-        eye = EYE * float(np.clip(DOOR / own["height"], 0.7, 1.25)) if own else EYE      # the picture may be taken from lower or higher: a door is 2.05 m
+        seen = [d["rise"] for d in self.find_door(views, ["wooden door", "door", "glass entrance door"], size=any_size, least=0.3, every=True)]
+        low = EYE * float(np.clip(DOOR / np.median(seen), 0.5, 1.25)) if seen else EYE       # painters like to look from lower down: a door is 2.05 m
+        see = S.sight(o["pano"], (0.0, 0.0, EYE), 0.0)
+        low = max(low, min(EYE, EYE * 1.15 / float(np.median(see))))        # but one must be able to turn round in it
+        self.say(f"{room.slug}: doors look {np.round(sorted(seen), 1)} m tall, so it is seen from {low:.2f} m up")
+        if abs(low - EYE) > 0.12:                                           # shrunk to its real size and painted again as the player sees it
+            S.im.mem = Memory()
+            S.put(o["pano"], (0.0, 0.0, low), 0.0, room.prompt, room.zone_id, sky=False, eye=low)
+            o.update(S.along((0.0, 0.0, EYE), 0.0, room.prompt, zone=room.zone_id, allow_sky=False, fine=True, room=True))
+            dist = o["dist"]
+            views = S.around(o["pano"], dist, (0.0, 0.0, EYE), 0.0)
+        # a shop is entered from behind the photographer, so that one sees what the photo shows. Else any door more than 60 degrees from where the picture looks
+        own, asks = None, (["wooden door", "door"],) if private else (["glass entrance door"], ["door", "shop door"])
+        for most in (0.5,) if private else (-0.75, 0.5):
+            for ask in asks:
+                own = own or self.find_door(views, ask, lambda c_, n: c_[0] < most * math.hypot(*c_), size=any_size, least=0.2)
+        eye = EYE
         see = S.sight(o["pano"], (0.0, 0.0, EYE), 0.0)
         S.im.mem = mem
         if own:
             spin = into - math.degrees(math.atan2(own["normal"][1], own["normal"][0]))
-            at = np.array(own["center"][:2]) * eye / EYE
+            at = np.array(own["center"][:2])
         else:                                                               # no door in the picture: the wall behind the camera is taken for it
             spin, at = into, np.array([-float(np.clip(np.median(see[[11, 12, 13]]), 0.8, 3.5)), 0.0])
         a = math.radians(spin)
@@ -271,6 +302,37 @@ class Block:
         door = {k: door[k] for k in ("center", "normal", "half_width", "height", "label")} | {"source_zone": source, "target_zone": room.zone_id}
         self.doors.append(door)
         return self.note(o, room.zone_id, room.slug)
+
+    def enter(self, room, door: dict, source: int, nest, photo_of) -> None:
+        """A shop behind its street door, and the back room behind the shop's inner door."""
+        photo = photo_of(room.zone_id)
+        self.S.inner = None
+        if photo is not None and nest is not None:
+            photo = self.S.shut(photo)
+        o = self.add_room(room, door, source, photo)
+        if nest is None:
+            return
+        front, where, facing, inner = np.array(door["center"][:2]), np.array(o["pos"][:2]), o["head"], self.S.inner
+        # the photo says where the inner door is
+        shown = lambda c: inner is None or abs(turn(math.degrees(math.atan2(*(c - where)[::-1])) - facing - inner)) < 20
+        d = self.find_door(self.S.around(o["pano"], o["dist"], o["pos"], o["head"], o["spot"]), ["narrow interior door", "wooden door"],
+                           lambda c, n: math.dist(c, front) > 1.2 and shown(c), size=((0.5, 1.6), (1.6, 3.0)), least=0.2)
+        if d is None:
+            self.say(f"{nest.slug}: NO DOOR FOUND in {room.slug}"); return
+        self.say(f"{nest.slug}: door {({k: d[k] for k in ('center', 'normal', 'half_width', 'height', 'label', 'votes')})}, the way there is {100 * self.free(o, d['center'][:2]):.0f}% free")
+        self.add_room(nest, d, room.zone_id, photo_of(nest.zone_id))
+
+    def free(self, o: dict, to) -> float:
+        """How much of the straight way from where a room was painted to a door is free for someone 0.6 m wide, 0..1."""
+        from live.plan360 import sphere_dirs
+        from .spot import TALL
+        d = o["dist"][::2, ::2]
+        p = d[..., None] * sphere_dirs(*d.shape, o["head"], TALL, d.device)
+        to = torch.tensor([float(to[0] - o["pos"][0]), float(to[1] - o["pos"][1])], device=d.device)
+        n = float(to.norm()); f = to / n
+        z, along, aside = p[..., 2] + o["pos"][2], p[..., :2] @ f, p[..., 0] * -f[1] + p[..., 1] * f[0]
+        hit = torch.isfinite(d) & (z > 0.2) & (z < 1.8) & (aside.abs() < 0.3) & (along > 0.2) & (along < n - 0.3)
+        return 1.0 if n < 0.6 or int(hit.sum()) < 30 else float(torch.quantile(along[hit], 0.02)) / n
 
     def rooms(self, photo_of, only=None) -> None:
         inner = {a.visual_meta.get("street_index"): a for a in self.router.anchors if a.kind == "interior" and a.visual_meta.get("is_nested") == "1"}
@@ -284,20 +346,7 @@ class Block:
             self.say(f"{room.slug}: entrance {({k: door[k] for k in ('center', 'normal', 'half_width', 'height', 'label', 'votes', 'far')})}")
             if door["far"] > 7:
                 door = self.step_up(room, door)
-            photo = photo_of(room.zone_id)
-            if photo is not None and str(i) in inner:
-                photo = self.S.shut(photo)
-            o = self.add_room(room, door, self.streets[i].zone_id, photo)
-            nest = inner.get(str(i))
-            if nest is None:
-                continue
-            front = np.array(door["center"][:2])
-            S_around = lambda q: self.S.around(q["pano"], q["dist"], q["pos"], q["head"], q["spot"])
-            d = self.find_door(S_around(o), ["narrow interior door", "wooden door"], lambda c, n: math.dist(c, front) > 1.2, size=((0.5, 1.6), (1.6, 3.0)), least=0.2)
-            if d is None:
-                self.say(f"{nest.slug}: NO DOOR FOUND in {room.slug}"); continue
-            self.say(f"{nest.slug}: door {({k: d[k] for k in ('center', 'normal', 'half_width', 'height', 'label', 'votes')})}")
-            self.add_room(nest, d, room.zone_id, photo_of(nest.zone_id))
+            self.enter(room, door, self.streets[i].zone_id, inner.get(str(i)), photo_of)
         self.save()
 
     # ------------------------------------------------------------------ result
