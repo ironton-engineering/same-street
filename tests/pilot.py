@@ -165,7 +165,7 @@ class Pilot:
         d = c - self.xy(); face = face if np.linalg.norm(self.xy() - c - 1.4 * n) < .1 else math.degrees(math.atan2(d[1], d[0]))
         yield from self.turn(face); yield from self.hold(1); self.say("door_seen", into=slug, state=a.state, key=a.state_key, box=[a.aabb_min, a.aabb_max], last=self.made + 7); yield from self.hold(1)
         if a.state != "open":
-            if inward:
+            if inward and a.state_key not in self.left:                     # walk into it once, the first time
                 self.say("push", place=f"closed {slug} door", heading=round(face, 1), first=self.made); was = self.xy()
                 for _ in range(5): yield 1., 0., False
                 passed = (self.xy() - c) @ n < 0 or self.room() != before; self.say("closed_door", into=slug, key=a.state_key, passed=bool(passed), walked_m=round(float(np.linalg.norm(self.xy() - was)), 3)); yield from self.go(c + 1.4 * n); yield from self.turn(face)
@@ -203,10 +203,10 @@ class Pilot:
 
     def away(self, visit, minutes):
         """To the streets from which the start cannot be seen, up and down there until the time is over, and home round the other side."""
-        home, start = np.array(self.places["start"]["pos"]), time.time(); names = ["corner_sw", "west", "corner_nw", "north", "corner_ne", "east", "corner_se"]; pts = [np.array(q[:2], float) for q in self.w.router.street_graph.waypoints_around_block(tuple(home))[1:-1]]
+        home = np.array(self.places["start"]["pos"]); names = ["corner_sw", "west", "corner_nw", "north", "corner_ne", "east", "corner_se"]; pts = [np.array(q[:2], float) for q in self.w.router.street_graph.waypoints_around_block(tuple(home))[1:-1]]
         far = [k for k, q in enumerate(pts) if min(abs(q - home)) > 5] or [int(np.argmax([np.linalg.norm(q - home) for q in pts]))]; there, closest = 0, 1e9       # not along the same street as the start
-        for k in range(far[0]): yield from self.go(pts[k], names[k], exact=False)
-        turn = far + far[-2:0:-1]; k, i = 0, far[0]
+        for k in range(far[0] + 1): yield from self.go(pts[k], names[k], exact=False)
+        turn = far + far[-2:0:-1]; k, i, start = 0, far[0], time.time()       # the clock starts out of sight
         while time.time() - start < 60 * minutes:
             i = turn[k % len(turn)]; ok = yield from self.go(pts[i], names[i], exact=False); there += ok; k += 1
             if ok and names[i] in self.places and k > len(turn): yield from self.back_to(names[i], visit)

@@ -40,7 +40,7 @@ from eval.metrics import DEV, LPIPS, card, exposure, flicker, revisit, rigid  # 
 PLANS = {"quick": ("start,shop:first,straight:first:16,start:return,shop:return,start:again,doors:return", None),
          "gate1": ("start,shop:first,start:return,doors:return", None),
          "shop": ("start,shop:first,start:return,shop:return,doors:return", "start:reload,shop:reload,doors:reload"),
-         "gate2": ("start,shop:first,block:return,start:return,shop:return,doors:return", "start:reload,shop:reload,doors:reload"),
+         "gate2": ("start,shop:first,block:return,start:return,shop:return,doors:return", "shop:reload,doors:reload"),
          "second": ("start,push,shop:first,start:return,shop:return,doors:return", None),
          "again": ("start,push,shop:first,block:first,start:return,shop:return,doors:return,away:out:5,start:after5,shop:after5,doors:after5", "start:reload,shop:reload,doors:reload,block:reload"),
          "route": ("start,push,shop:first,block_rooms:first,start:return,shop:return,doors:return,block:return,start:last", "start:reload,shop:reload,doors:reload,block:reload"),
