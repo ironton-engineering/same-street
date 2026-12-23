@@ -60,6 +60,13 @@ Python: `neural/.venv/bin/python`. Processor only: `CUDA_VISIBLE_DEVICES=` and `
 - **Freeze check 09:59 to 10:09**, copy of `block6_live`, HEAD b30d737: start, shop, bathroom, out, save (14.2 frames/s, nothing missed: `live/out/runs/20261223_095759_walk/sheet.jpg`), then the save loaded, 8 m and one full turn in 44 s, longest pause 0.69 s, no crash. Too short to rule out the crash of run 1, which came after 6.7 minutes. In the loaded part, 9 m off the painted places, no chunk was painted well enough for one pass (10.9 frames/s). Loading took up to 2 min 50 s with other processor jobs beside it, saving 64 s.
 - The commit message of fd3537f says 34 of 48 people pictures were usable; the log says 28 of 39.
 
+## Since 10:20: the smear (first vote: 0 of 8 clips taken for real)
+- `detail=1` (`live/detail.py`, off by default): what is smaller than a few pixels comes from the painting where frame and painting show the same. Never on people, cars, moving leaves, clouds, unpainted parts. Memory keeps the model's own frame.
+- Seen on run 2's recorded frames on the processor only (`live/out/detail.jpg`): crisp letters, windows and tools up to 2 m from a painted place and in the shop, 38 to 58% of the picture covered. At 4 to 5 m only 11 to 24%, hardly visible: the painting is stretched there itself. The recorded frames don't say where people stood, so the people mask is tested on made-up pictures only (`tests/test_detail.py`).
+- Clips before and after: `live/show_detail.py pick | paint | clips`, windows drawn by `eval/vote.py`'s own rule with seed 2.
+- Card, 4 minutes, saves nothing: `systemd-run --user --collect --same-dir --unit=detailwalk bash -c 'sprint/detail_walk.sh > live/out/jobs/detail/walk.log 2>&1'`. To look for: flicker of the detail, detail on people, frame rate (`detail from the painting` in the profile).
+- `codec=full` (`live/codec.py`): the full Wan autoencoder in place of the small one. Written, never run, stopped at 10:37 by order. It reads the chunk's own 8 pictures and none ahead (`whole` in `neural/film.py`), unlike the small one. Time it for one chunk first: others report 10 frames/s for decoding alone on this card.
+
 ## Next, in this order
 1. Row 20, faults of test run 2.
 2. If the painted people are good in test run 2: delete `_capsule` and `Walker.pose` from `live/actors.py` (E1). `alive=.42` to `.7` sets how far the model may change them (default .55).
