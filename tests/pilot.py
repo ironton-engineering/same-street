@@ -177,7 +177,7 @@ class Pilot:
         """Walk straight at whatever is there, all round. The judge compares how far we got with how far away the picture shows it."""
         for k in range(headings):
             home, to = self.xy(), self.places[name]["yaw"] + 360 / headings * k + 11
-            if any(a.state == "open" and np.linalg.norm(np.array(a.center[:2]) - home) < 5 and abs(wrap(math.degrees(math.atan2(a.center[1] - home[1], a.center[0] - home[0])) - to)) < 35 for a in self.doors()): continue       # an open door is not a wall
+            if any(a.state == "open" and (d := float(np.linalg.norm(np.array(a.center[:2]) - home))) < 5 and abs(wrap(math.degrees(math.atan2(a.center[1] - home[1], a.center[0] - home[0])) - to)) < 25 + math.degrees(math.atan2(a.half_extents[0], d)) for a in self.doors()): continue       # an open door is not a wall
             yield from self.turn(to); yield from self.hold(1); self.say("push", place=name, heading=round(self.yaw() % 360, 1), first=self.made)
             for _ in range(int(seconds * 3)): yield 1., 0., False
             self.say("pushed", place=name, walked_m=round(float(np.linalg.norm(self.xy() - home)), 3)); yield from self.go(home, name)

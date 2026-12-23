@@ -45,7 +45,10 @@ def make(run, out=None, seed=None):
     r, draw = Run(Path(run) / "play" if (Path(run) / "play").exists() else run), random.Random(seed); out = Path(out or ROOT / "sprint/out/vote"); page = out / "page"; page.mkdir(parents=True, exist_ok=True); minutes = r.minute(r.n - 1); clips = []
     for old in page.glob("*.mp4"): old.unlink()
     spans = [("early", 0, min(5, minutes), EACH if minutes >= 20 else 2 * EACH)] + ([("late", minutes - 5, minutes, EACH)] if minutes >= 20 else [])
-    for kind, lo, hi, n in spans: clips += [dict(kind=kind, second=round(s, 2), frames=i) for s, i in game_windows(r, lo, hi, n, draw)]
+    for kind, lo, hi, n in spans:
+        got = game_windows(r, lo, hi, n, draw)
+        while kind == "late" and len(got) < n and lo > minutes / 2: lo -= 2.5; got = game_windows(r, lo, hi, n, draw)       # the last minutes may be spent indoors
+        clips += [dict(kind=kind, second=round(s, 2), frames=i) for s, i in got]
     real = sorted(REAL.glob("*.mp4")); clips += [dict(kind="real", file=f.name) for f in draw.sample(real, min(len(real), 2 * EACH))]; names = draw.sample(range(1000, 9999), len(clips)); shots = r.pictures([i for c in clips if "frames" in c for i in c["frames"]])
     for c, name in zip(clips, names):
         if c["kind"] == "real": cap = cv2.VideoCapture(str(REAL / c["file"])); f = [cv2.cvtColor(cap.read()[1], cv2.COLOR_BGR2RGB) for _ in range(N)]
