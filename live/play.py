@@ -10,6 +10,7 @@ W A S D to walk, mouse or arrow keys to look, E to use a door, Esc to save and q
               test=out / again / door (fixed route, same cameras every time: out 7 m, turn, back, turn, out again; `again` starts where `out` ended and does the last three legs, for after a restart;
               `door` walks to the hardware store, opens it with E, goes in, looks round and comes out)
    scout=1 (no window: the engine walks its own block and rooms, checks and remembers every frame, and saves; live/scout.py. scout=rooms or streets: only those)
+   filmed=0 (switches off the phone camera look and the walker's sway, live/lens.py)
    record=1 (video and camera of every frame, for eval/)
 Every run writes live/out/runs/<time>_<mode>/: frames.jsonl, keys.jsonl (key change -> first frame drawn after it), run.json, sheet.jpg.
 """
@@ -23,6 +24,7 @@ os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 import numpy as np, pygame, torch
 from live.actors import Street as Passers
 from live.gpu import gpu_lock
+from live.lens import Lens, sway
 from live.render import LiveRenderer, encode_prompt
 from live.scout import Scout
 from neural.film import Door, Painted, Recall, Walker
@@ -32,6 +34,7 @@ from world.context_router import ContextRouter
 from world.emergent import EmergentWorld
 from world.telemetry import TelemetryLogger
 
+FILMED, LENS = G.get("filmed", "0" if SCOUT else "1") == "1", Lens()
 SWING = 16                                                  # frames a door takes to open or shut
 FPS, WALK, TURN, MOUSE, REACH = 24, 1.4, 60.0, 0.12, 4.0    # frames/s, m/s, deg/s, deg/pixel, m from a painted spot (draw and keep)
 MODE = G.get("mode", "walk"); assert MODE in ("walk", "draw", "keep"), MODE
@@ -60,6 +63,7 @@ class Player:
     def __init__(self, world, spots=None):
         self.w, self.p, self.spots, self.z = world, world.player, spots, world.player.pos[2]
         world.WALK_SPEED, world.MAX_PITCH = WALK, np.radians(25)
+        self.walked, self.pace = 0.0, 0.0
         self.scout, self.route = None, []                                      # fixed route: (forward, degrees to turn left, use) per chunk
         self.keys, self.change, self.mouse, self.use, self.lock = (0, 0, 0, 0), 0, [0.0, 0.0], False, threading.Lock()
 
@@ -81,7 +85,7 @@ class Player:
         elif FIXED: f = s = t = u = 0; quit_.set()
         out, p, turn, look, door = [], self.p, np.radians(TURN / FPS), np.radians(MOUSE) / frames, None
         for i in range(frames + extra):
-            if i == frames: keep, z = copy.deepcopy(vars(p)), self.z
+            if i == frames: keep, z = copy.deepcopy(vars(p)), (self.z, self.walked, self.pace)
             was, mouse = list(p.pos), i < frames
             r = self.w.step(dict(forward=f, right=s, yaw_delta=-t * turn - mx * look * mouse, pitch_delta=u * turn - my * look * mouse, interact=use and i == 0), 1 / FPS)
             door = r["triggered_affordance"] or door
@@ -89,8 +93,13 @@ class Player:
                 far = lambda q: np.hypot(*(self.spots - q[:2]).T).min()
                 if far(p.pos) > max(REACH, far(was)): p.pos = was
             self.z += (p.pos[2] - self.z) * .12                                # the stored floor is bumpy: ease the eye over it
-            out.append(look_pose((p.pos[0], p.pos[1], self.z + p.eye_height), np.degrees(p.yaw), np.degrees(p.pitch)))
-        if extra: vars(p).update(keep); self.z = z
+            gone = float(np.hypot(p.pos[0] - was[0], p.pos[1] - was[1])); self.walked += gone; self.pace += (min(1.0, gone * FPS / WALK) - self.pace) * .12; self.pace *= self.pace > .004
+            if FILMED: up, side, yaw, tilt, lean = sway(self.walked, self.pace)
+            else: up = side = yaw = tilt = lean = 0.0
+            c = look_pose((p.pos[0] + side * np.sin(p.yaw), p.pos[1] - side * np.cos(p.yaw), self.z + p.eye_height + up), np.degrees(p.yaw) + yaw, np.degrees(p.pitch) + tilt)
+            if lean: a, b = np.cos(np.radians(lean)), np.sin(np.radians(lean)); c[:3, :3] = c[:3, :3] @ np.array([[a, -b, 0], [b, a, 0], [0, 0, 1]], np.float32)
+            out.append(c)
+        if extra: vars(p).update(keep); self.z, self.walked, self.pace = z
         return out, change, door
 
 
@@ -168,7 +177,7 @@ def work(view, me, texts):
                 text = texts.get(tick["zone_id"], texts[None]); R.set_prompt(text); log["zones"].append([round(t0, 2), tick["zone_name"]])
                 if MODE == "walk": view.w.scene = text
             o, info = view.step(poses[:m], poses[m:], t0, dict(state=tick["state"], zones=me.w.own_zone_ids(), allow_sky=tick["allow_sky"]), tick["zone_id"], tick["zone_kind"] == "interior")
-            o = o.cpu().numpy(); first = False; t0 += m / FPS
+            o = (LENS(o) if FILMED else o).cpu().numpy(); first = False; t0 += m / FPS
             if info.get("bad") or info.get("tries", 1) > 1: log["redrawn"].append(dict(at=[round(float(v), 2) for v in poses[m - 1][:3, 3]], tries=info["tries"], still_bad=round(info["bad"], 2), near=round(info["near"], 3), empty=round(info["empty"], 3), picture=o[-1][::2, ::2].copy()))
             frames.extend((f, change, c, info.get("recalled")) for f, c in zip(o, poses)); dt = time.perf_counter() - t; log["make"].append(dt / m); log["recalled"].append(bool(info.get("recalled")))
             t = time.perf_counter(); view.rest(0); log["rest"].append((time.perf_counter() - t) / m)
