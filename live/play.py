@@ -33,6 +33,7 @@ from live.gpu import gpu_lock
 from live.lens import Lens, sway
 from live.render import LiveRenderer, encode_prompt
 from live.scout import Scout
+from live.sun import find as find_sun
 from live.weather import Air
 from neural.film import Door, Painted, Recall, Walker
 from neural.lift import Lifter
@@ -250,6 +251,12 @@ with gpu_lock():
         for f in hint.frames:                                                  # an untagged picture belongs to the place it was taken from
             if f.zone is None: f.zone = world.tick_state(c2w=f.c2w.cpu().numpy())["zone_id"]
     folk = Passers(crowd, cars, shapes=[Shape(q) for q in sorted(beside("cars").glob("*.npz"))] if cars and beside("cars") else ()) if crowd or cars else None
+    if folk:                                                                   # people cast their shadows the way the painted street does
+        if not beside("sun.json"):
+            rooms = {q.zone_id for q in world.router.anchors if q.kind == "interior"}
+            (street / "sun.json").write_text(json.dumps(find_sun([f for f in hint.frames if f.zone not in rooms])))
+        light = json.loads(beside("sun.json").read_text()); print("sun", light, flush=True)
+        if light["sure"]: folk.shine(light["sun"])
     print("warming up", flush=True); warm_up(hint, folk, lifter, world)
     view = Street(hint, lifter, scene, world, folk) if MODE == "walk" else Spot(hint, folk)
     if folk: folk.tend(world.occupancy, world.player.pos, 0.0, wait=True)

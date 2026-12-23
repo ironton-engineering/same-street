@@ -169,7 +169,11 @@ class Actors:
         self.car = tuple(torch.as_tensor(v, device=device) for v in _car())
         n, e, f = _capsule()
         self.nrm, self.end, self.tri = (torch.as_tensor(v, device=device) for v in (n, e, f))
-        s = torch.tensor(sun, device=device, dtype=torch.float32)
+        self.shine(sun)
+
+    def shine(self, sun):
+        """sun: which way it stands (live/sun.py finds it from the painted shadows)."""
+        s = torch.tensor(sun, device=self.dev, dtype=torch.float32)
         self.sun, self.slide = s / s.norm(), s / s[2]
 
     def _mesh(self, t, eye=None):
