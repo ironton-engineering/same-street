@@ -258,7 +258,7 @@ class Recall:
         self.hint, self.lifter, self.K = hint, lifter, hint._t(K)
         self.film = Film(hint.device, nearest)
         self.eye, self.every, self.refused = eye, every, 0
-        self.doors, self._leaves = [], {}
+        self.doors, self._leaves, self._rounds = [], {}, {}
         self.sure = 0.35            # how sharply a painted picture must show something to be held to it
         self.sky_hold = 0.0         # how firmly a new place keeps to the shared sky: 0 lets the model make up its own clouds
         self.fov = float(2 * torch.rad2deg(torch.atan(self.K[0, 2] / self.K[0, 0])))
@@ -336,6 +336,61 @@ class Recall:
                 break
         return None if best is None or best[2] < 0.3 else (best[1], best[3])
 
+    def _round(self, zones):
+        """Everything the painter showed of a room from its spot, as one full circle: centre, colours, metres to the surface. None if it has no spot."""
+        key = tuple(sorted(zones))
+        use = [f for f in self.hint.frames if f.zone in zones and getattr(f, "spot", None) is not None]
+        if not use:
+            return None
+        if key not in self._rounds:
+            use, H, W = [f for f in use if f.spot == use[0].spot], 768, 1536
+            up, turn = torch.meshgrid((0.5 - (torch.arange(H, device=self.hint.device) + 0.5) / H) * np.pi, ((torch.arange(W, device=self.hint.device) + 0.5) / W * 2 - 1) * np.pi, indexing="ij")
+            ray = torch.stack([up.cos() * turn.cos(), up.cos() * turn.sin(), up.sin()], -1)
+            rgb, far, best = torch.zeros(H, W, 3, device=ray.device), torch.zeros(H, W, device=ray.device), torch.zeros(H, W, device=ray.device)
+            for f in use:
+                f = self.hint._warm(f) if isinstance(self.hint, Paged) else f
+                q, (h, w) = ray @ f.c2w[:3, :3], f.depth.shape
+                z = q[..., 2].clamp(min=1e-3)
+                g = torch.stack([(q[..., 0] / z * f.K[0, 0] + f.K[0, 2]) / w, (q[..., 1] / z * f.K[1, 1] + f.K[1, 2]) / h], -1) * 2 - 1
+                look = lambda m, how: torch.nn.functional.grid_sample(m[None], g[None], mode=how, align_corners=False)[0]
+                d = look(torch.nan_to_num(f.depth.float(), nan=0.0, posinf=0.0)[None], "nearest")[0] / z
+                new = (q[..., 2] > best) & (g.abs().amax(-1) < 0.99) & (d > 0)
+                rgb, far, best = torch.where(new[..., None], look(f.rgb.permute(2, 0, 1).float() / 255, "bilinear").permute(1, 2, 0), rgb), torch.where(new, d, far), torch.where(new, q[..., 2], best)
+            known = best > 0
+            self._rounds[key] = (use[0].c2w[:3, 3], fill_holes(rgb, known), torch.where(known, far, 0.0))
+        return self._rounds[key]
+
+    def _behind(self, b, eye, rays, zones, where=None, start=None, steps: int = 72, reach: float = 9.0) -> dict:
+        """What the pictures of a room leave open from here, because something stood in front of it there: follow each ray until it goes behind a
+        surface the painter showed, and take the colour of that surface. A wall is carried on as a wall instead of a grey smear.
+        where, start: only there, and only from this depth on (a room seen through its door begins at the door)."""
+        hole = ~b["known"] if where is None else ~b["known"] & where
+        spot = self._round(zones) if zones and bool(hole.any()) else None
+        if spot is None:
+            return b
+        o, rgb, far = spot
+        d, (H, W) = rays[hole], far.shape
+        def at(p):
+            v = p - o
+            r = v.norm(dim=-1).clamp(min=1e-4)
+            y = ((0.5 - torch.asin((v[..., 2] / r).clamp(-1, 1)) / np.pi) * H).long().clamp(0, H - 1)
+            return r, y, ((torch.atan2(v[..., 1], v[..., 0]) / np.pi + 1) / 2 * W).long().clamp(0, W - 1)
+        a = torch.full((len(d),), 0.2, device=d.device) if start is None else start[hole].clamp(min=0.2) + 0.08
+        done, z, gone = torch.zeros(len(d), dtype=torch.bool, device=d.device), a + reach, torch.zeros(len(d), device=d.device)
+        for n in range(steps):
+            k = a + reach * n / steps                                   # depth along the view, as everywhere here
+            r, y, x = at(eye + d * k[:, None])
+            f = far[y, x]
+            now = ~done & (f > 0) & (r > f)
+            z, gone, done = torch.where(now, k, z), torch.where(now, r - f, gone), done | now
+            if bool(done.all()):
+                break
+        _, y, x = at(eye + d * z[:, None])
+        out = {k: v.clone() for k, v in b.items() if k in ("rgb", "depth", "known", "sharp")}
+        out["rgb"][hole], out["depth"][hole], out["known"][hole] = rgb[y, x], z, True
+        out["sharp"][hole] = torch.where(done & (gone < 0.3), 0.45, 0.2)       # met the surface itself, or only the space it hides
+        return {**b, **out}
+
     @torch.no_grad()
     def touched(self, c2w, h, w, doors) -> torch.Tensor | None:
         """The part of the view that looks different once these doors have moved."""
@@ -354,10 +409,12 @@ class Recall:
         """The painted pictures of this place, and through each open door only what lies behind it. A room was painted without knowing its door,
         so from inside the shut door is put into the wall there, unless the painter happened to show it (`inner`, live/refit_doors.py)."""
         b = self.hint.render(c2w, self.K, h, w, state, limit=limit, allow_sky=allow_sky, zones=zones)
-        if not any(d.turned(c2w) > 0 or inside for d, inside, *_ in doors):
-            return b
         c = self.hint._t(c2w)
         eye, rays = c[:3, 3], pixel_rays(self.K, h, w) @ c[:3, :3].T
+        if not allow_sky:
+            b = self._behind(b, eye, rays, zones)
+        if not any(d.turned(c2w) > 0 or inside for d, inside, *_ in doors):
+            return b
         mix = lambda m, x, y: {k: torch.where(m[..., None] if v.dim() == 3 else m, x[k], v) for k, v in y.items()}
         for d, inside, beyond, sky in doors:
             turned = d.turned(c2w)
@@ -368,6 +425,8 @@ class Recall:
             if turned > 0 and bool(gap.any()):
                 r = self.hint.render(c2w, self.K, h, w, state, limit=limit, allow_sky=sky, zones=beyond)
                 r["known"] = r["known"] & ~(r["depth"] < k - 0.05)
+                if not sky:
+                    r = self._behind(r, eye, rays, beyond, gap, k)
                 b = mix(gap, r, b)
             if turned == 0 and d.own[True] is not None:
                 continue

@@ -1,4 +1,4 @@
-# Notes for Live (written 04:06, December 23)
+# Notes for Live (written 04:06, brought up to date 04:45, December 23)
 
 You are "Live". You own `live/`, `neural/film.py`, `world/` except `world/context_router.py`. Rules: `SPRINT.md`. Rows: 8, 12, 13, 16, 17, 20 in `sprint/BOARD.md`.
 Python: `neural/.venv/bin/python`. Processor only: `CUDA_VISIBLE_DEVICES=` and `PYTHONPATH=$PWD`. The card is shared through `.gpu.lock` (taken by the scripts themselves).
@@ -12,7 +12,10 @@ Python: `neural/.venv/bin/python`. Processor only: `CUDA_VISIBLE_DEVICES=` and `
 - Tests to run after touching `neural/film.py` or `world/`: `tests/test_doorway.py`, `tests/test_two_doors.py`, `tests/test_scout.py`, as scripts, processor only.
 - Tester's own: `tests/walk_game.py plan=gate1|quick|route street=<folder>`.
 
+- **One command after the painter:** `[copy=<folder>] live/walk_when_painted.sh <folder> <pid of the painter> rooms|1|gate2 [options]`. Waits for the painter, measures the doors again, checks the route on the processor, paints cars, walks. Always run `python -m live.refit_doors <folder>` before walking a new folder.
+
 ## Works, seen live
+- 23 m to the shop, in, bathroom, out, back on `gate1b` (now `gate1d` with its doors measured again), nothing missed: `20261223_041431` (wrong door), `20261223_043044` (right door).
 - 16 m out and back on three places, people, clouds, one light level per chunk: runs `20261223_004244`, `_014515`.
 - Shop door opens, player walks in, round, out, shuts it; people outside are seen through the open door: `20261223_012113`.
 - First place painted during play (`live/beyond.py`): 96.6% same, 21.8 s beside the game, `20261223_005521`. The second one ran out of memory.
@@ -26,11 +29,15 @@ Python: `neural/.venv/bin/python`. Processor only: `CUDA_VISIBLE_DEVICES=` and `
 - `live/beyond.py`: paints only where the player walks, 10 m ahead, fewer pictures kept on the card (84 and 36). Needs a rerun with `test=off grow=1`.
 - **The walk that shows the first three was started at 04:01.** Log: `/tmp/claude-1000/-home-ironton-coding-same-street/b392061d-e42f-4bb0-88bf-3f491381ff9b/scratchpad/walk3.log` (cars painted again first, then `test=block`). Look at its newest run folder and compare with `_014515`.
 
+## Since 04:10
+- `live/reach.py`: in rooms 2 m round the painted spot plus the way to each door. Part of the room's walls, so scout and Tester's pilot plan with it. `room=0` switches it off.
+- `live/refit_doors.py`: `find_door` in `neural/block.py` fits its plane through points picked at random and fails on glass 4 times out of 6, so `gate1b` had its shop door on the display window. Measured again 24 times with a vote, and the rooms moved onto it. `doors.json` gets `inner`, the same door as seen from inside.
+- `Recall._behind`: parts of a room its pictures leave open from here (40 to 60% of the view near the door) are taken from the room's own panorama. Before, they were a grey smear the model turned into walls and black holes.
+- Leaves have two faces; a door narrower than 0.75 of its height has one leaf.
+
 ## Next, in this order
-1. **Rooms fallback.** Player stays within 2 m of the room place's centre. Not written. Place: `Player.ahead` in `live/play.py` has the same rule for `draw`/`keep` (`self.spots`, `REACH`); the centre is the entry of the room's zone in `<folder>/spots.json` (`places` in `play.py`). Must still let the player reach both doors, so allow 0.6 m round a door's line. `live/scout.py: visit` walks to that centre, looks all round, goes on into inner rooms and out.
-2. **Walk `live/out/streets/gate1b`** when `doors.json` there has two doors (`live/out/gate1b.log`). World was told: front door shut in the picture, enter facing into the room (door in the wall behind the camera), eye at 1.65 m, at least 1.2 m free behind the bathroom door.
-3. Then the block: `live/car_shop`, `check_block`, `scout=1`, look, hand over to the Tester.
-4. Gate 2 at 05:20: shop, bathroom, out, round the block, back from the other side, save and reload, by script.
+1. `live-gate2` (systemd unit, log `live/out/jobs/gate2.log`) waits for World's `coral`, then works on the copy `live/out/streets/coral_live` and runs the Tester's `plan=gate2`. Look at its report, fix.
+2. Row 13 again: `test=off grow=1`.
 
 ## Known faults and what I think causes them
 - Blue rectangle in the sky (14, 15) and torn building looking back (11): the panorama ends of the third place in `exp36b` do not meet. World's commit d1b8ad9 closes the ring; a new street should not have it. The rectangle is a piece of the shared sky dome (`neural/sky.py`) written by another place.
