@@ -3,7 +3,7 @@ walls more than 14 m from a painted spot are not known yet here, the real game f
   neural/.venv/bin/python tests/pilot_dry.py <out folder> <legs> [folder with kf_*.npz]
 It can also stand in for the whole game, to try the night's run without the card: sprint/test_run.sh <street> <name> rehearse=1 game=tests/pilot_dry.py
 Then it films the painted panorama of the place, saves and loads the real world state, and its clock runs as fast as the processor.
-DRY_CRASH=<part of the run folder's path>:<chunk> makes it die there."""
+DRY_CRASH=<part of the run folder's path>:<chunk> makes it die there. DRY_TRAP=1: nobody gets out of a room they have been in for 25 seconds."""
 import json, os, sys, threading, time
 from pathlib import Path
 from types import SimpleNamespace
@@ -43,7 +43,9 @@ def game(out, plan, options):
     else: shutil.rmtree(save, ignore_errors=True); w = world(street / "mem", f"specs/{g.get('spec', 'coral_mile')}")
     spots = json.loads((street / "spots.json").read_text()); pano = {s["spot"]: cv2.cvtColor(cv2.resize(cv2.imread(str(next((street / "panos").glob(f"{s['spot']:02d}_*.jpg")))), (4224, 2112)), cv2.COLOR_BGR2RGB) for s in spots}; known = json.loads((out / "places_before.json").read_text()) if (out / "places_before.json").exists() else {}
     (out / "K.json").write_text(json.dumps([[704., 0, 640], [0, 704., 352], [0, 0, 1]])); me, rec = Me(w), pilot.Recorder(out); p = Pilot(me, out, plan, .12, known.get("places")); p.left = known.get("left", {}); original, n = me.ahead, 0; part, _, at = os.environ.get("DRY_CRASH", "").partition(":")
+    inside = 0
     while not p.done:
+        inside = inside + 1 if w.player.room_id is not None else 0; w.WALK_SPEED = 0. if inside > 75 and os.environ.get("DRY_TRAP") else 1.4
         p.ahead(original, 8, 3); n += 1; q = w.player; near = min(spots, key=lambda s: np.linalg.norm(np.array(s["pos"][:2]) - q.pos[:2])); shift = int(4224 * ((near["head"] - np.degrees(q.yaw)) % 360) / 360); f = np.ascontiguousarray(np.roll(pano[near["spot"]], -shift, 1)[704:1408, 1472:2752])
         for i in range(8): clock[0] += 1 / 24; rec.add(f, look_pose((*q.pos[:2], q.pos[2] + 1.65), np.degrees(q.yaw)), 1)
         if part and part in str(out) and n >= int(at): rec.cams.flush(); raise SystemExit("made to crash here") if n % 2 else os._exit(9)

@@ -3,7 +3,8 @@
   python tests/pilot.py <out folder> <plan> [play.py options ...]      run by tests/walk_game.py; nothing in live/ is changed for it
 
 It starts live/play.py as it is and stands in for the window: before every chunk it looks at where the player is, then presses keys,
-moves the mouse or presses E. It never sets a position. Every frame on screen goes to video.mp4, every camera to frames.f64,
+moves the mouse or presses E. It sets a position in one case only: a player who cannot get out of a place any more is put back at the
+start, "trapped" is noted and counts as a fail, and the walk goes on, so that one run shows everything. Every frame on screen goes to video.mp4, every camera to frames.f64,
 everything that happened to events.jsonl. The process cannot open a network connection (M1).
 """
 from __future__ import annotations
@@ -69,7 +70,7 @@ class Pilot:
         self.me, self.w, self.p, self.out, self.mouse = me, me.w, me.p, out, mouse; self.log = (out / "events.jsonl").open("w"); self.made = 0; self.hands = (0, 0, 0, 0)
         self.places = dict(known or {}); rooms = iter(ROOMS)
         self.slug = {a.zone_id: next(rooms, a.slug) if a.kind == "interior" else a.slug for a in self.w.router.anchors}; self.zone = {n: z for z, n in self.slug.items()}        # the same names in every district
-        self.left, self.plan, self.done, self.t0 = {}, self._run(plan), False, time.time()
+        self.left, self.plan, self.done, self.t0 = {}, self._run(plan), False, time.time(); self.trail, self.gaps, self.street = [], set(), dict(pos=list(self.p.pos), yaw=self.p.yaw, room_id=self.p.room_id) if self.p.room_id is None else None
 
     # what the player knows
     def xy(self): return np.array(self.p.pos[:2], float)
@@ -195,36 +196,91 @@ class Pilot:
                 else: yield from self.look_round(inner, visit)
                 yield from self.through(inner, inward=False)
             else: self.say("not_reached", place=inner, visit=visit)
-        yield from self.through(slug, inward=False, close_after=True); return True
+        return (yield from self.out_of(slug))
+
+    def out_of(self, slug):
+        """Out by the door. If something stands in the way now, back over our own steps and once more. A player who still cannot get out is trapped."""
+        for again in (False, True):
+            if again:
+                k = max((i for i, (_, r) in enumerate(self.trail) if r == "street"), default=0); start = time.time(); self.say("retrace", place=slug)
+                for q, _ in self.trail[k:][::-4]:
+                    if self.room() == "street" or time.time() - start > 25: break
+                    yield from self.go(q, limit=3, exact=False, direct=True)
+            if self.room() != "street": yield from self.through(slug, inward=False, close_after=True)
+            if self.room() == "street": return True
+        yield from self.put_back(slug); return False
+
+    def put_back(self, where, to=None, yaw=None):
+        """The one thing a real player cannot do. to: another place than the start, to show a street that cannot be reached on foot."""
+        home = self.places.get("start", dict(pos=self.xy().tolist(), yaw=self.yaw())); xy = home["pos"] if to is None else to; self.say("trapped" if to is None else "cannot_reach", place=where); self.p.room_id = None
+        z = self.street["pos"][2] if self.street else 0.; floor = None if to is None else self.w.field().query_floor_height(float(xy[0]), float(xy[1]), z + .3); z = z if floor is None else float(floor); self.p.pos[:] = [float(xy[0]), float(xy[1]), z]; self.p.yaw, self.p.pitch = math.radians(home["yaw"] if yaw is None else yaw), 0.
+        if hasattr(self.me, "z"): self.me.z = z
+        self.say("put_back", place=where); yield from self.hold(6)
 
     def doors_as_left(self, visit):
         for k, v in self.left.items(): self.say("door_state", key=k, left=v, now=self.w.state.get(k), visit=visit)
         yield from self.hold(1)
 
+    # the block: a ring of eight places, the start and seven more. self.gaps holds k if there is no way from place k to the next one
+    RING = ("start", "corner_sw", "west", "corner_nw", "north", "corner_ne", "east", "corner_se")
+
+    def ring(self): return [np.array(q[:2], float) for q in self.w.router.street_graph.waypoints_around_block(tuple(self.places["start"]["pos"]))[:-1]]
+
+    def travel(self, to, way=0):
+        """Along the streets to one of the eight places, the way round that is open. way: 1 or -1 round the ring, 0 the shorter one."""
+        pts = self.ring(); at = int(np.argmin([np.linalg.norm(q - self.xy()) for q in pts])); way = way or (1 if (to - at) % 8 < (at - to) % 8 else -1); steps = lambda w: [(at + w * k) % 8 for k in range(1, (to - at) * w % 8 + 1)]; shut = lambda w: any((n - 1 if w > 0 else n) % 8 in self.gaps for n in steps(w))
+        for n in steps(-way if shut(way) and not shut(-way) else way) or [to]:
+            if not (yield from self.go(pts[n], self.RING[n], exact=False)): return False
+        return True
+
+    def home(self, way=0):
+        """Back to the start on foot. If there is no way at all, put back, and that is noted."""
+        ok = self.room() == "street" and ((yield from self.travel(0, way)) or (yield from self.travel(0, -way or 1))) and (yield from self.go(self.places["start"]["pos"], "start"))
+        if not ok and self.room() == "street" and (d := float(np.linalg.norm(self.xy() - self.places["start"]["pos"]))) < 1: self.say("nudged", place="start", by_m=round(d, 2)); self.p.pos[:2] = self.places["start"]["pos"]; yield from self.hold(2); return True        # there, but for a hand's width: the pictures must be from the same point
+        if not ok: yield from self.put_back("the way home" if self.room() == "street" else self.room())
+        return ok
+
     def away(self, visit, minutes):
         """To the streets from which the start cannot be seen, up and down there until the time is over, and home round the other side."""
-        home = np.array(self.places["start"]["pos"]); names = ["corner_sw", "west", "corner_nw", "north", "corner_ne", "east", "corner_se"]; pts = [np.array(q[:2], float) for q in self.w.router.street_graph.waypoints_around_block(tuple(home))[1:-1]]
-        far = [k for k, q in enumerate(pts) if min(abs(q - home)) > 5] or [int(np.argmax([np.linalg.norm(q - home) for q in pts]))]; there, closest = 0, 1e9       # not along the same street as the start
-        for k in range(far[0] + 1): yield from self.go(pts[k], names[k], exact=False)
-        turn = far + far[-2:0:-1]; k, i, start = 0, far[0], time.time()       # the clock starts out of sight
+        home = np.array(self.places["start"]["pos"]); pts = self.ring(); far = [k for k in range(1, 8) if min(abs(pts[k] - home)) > 5] or [int(np.argmax([np.linalg.norm(q - home) for q in pts]))]        # not along the same street as the start
+        if not (yield from self.travel(far[0], 1)): yield from self.travel(far[-1], -1)
+        turn = far + far[-2:0:-1]; k, there, closest, start = 0, 0, 1e9, time.time()        # the clock starts out of sight
         while time.time() - start < 60 * minutes:
-            i = turn[k % len(turn)]; ok = yield from self.go(pts[i], names[i], exact=False); there += ok; k += 1
-            if ok and names[i] in self.places and k > len(turn): yield from self.back_to(names[i], visit)
+            i = turn[k % len(turn)]; ok = yield from self.go(pts[i], self.RING[i], exact=False); there += ok; k += 1
+            if ok and self.RING[i] in self.places and k > len(turn): yield from self.back_to(self.RING[i], visit)
             if there: closest = min(closest, float(np.linalg.norm(self.xy() - home)))
             yield from self.hold(1 if ok else 24)
-        self.say("away_over", minutes=round((time.time() - start) / 60, 2), wanted=minutes, closest_m=round(closest, 1) if there else None, places_reached=int(there))
-        for q, n in zip(pts[i + 1:], names[i + 1:]): yield from self.go(q, n, exact=False)
+        self.say("away_over", minutes=round((time.time() - start) / 60, 2), wanted=minutes, closest_m=round(closest, 1) if there else None, places_reached=int(there)); yield from self.home(1)
 
     def around(self, visit, rooms=(), first=False):
-        """Once round the block and back from the other side. A corner we cannot reach is logged, not skipped quietly."""
-        pts = self.w.router.street_graph.waypoints_around_block(tuple(self.places["start"]["pos"])); names = ["start", "corner_sw", "west", "corner_nw", "north", "corner_ne", "east", "corner_se", "start"]; reached = 0
-        for n, q in list(zip(names, pts))[1:-1]:
-            ok = yield from self.go(q, n, exact=False); reached += ok; self.say("waypoint", name=n, ok=bool(ok))
-            if ok and first: yield from self.go(q, n, limit=6); yield from self.look_round(n, visit)
-            elif ok and n in self.places: yield from self.back_to(n, visit)
+        """Once round the block and back from the other side. Where there is no way on, that is noted, and the rest is walked from the other side, so that all of it is seen."""
+        pts, names, got, shown = self.ring(), self.RING, [], []
+        def arrive(k):
+            n = names[k]; got.append(k); self.say("waypoint", name=n, ok=True)
+            if first: yield from self.go(pts[k], n, limit=6); yield from self.look_round(n, visit)
+            elif n in self.places: yield from self.back_to(n, visit)
             for slug, where in rooms:
                 if where == n: yield from self.visit(slug, visit)
-        ok = yield from self.go(self.places["start"]["pos"], "start"); self.say("round_the_block", ok=bool(ok), corners_reached=int(reached), of=7); return ok
+        k = 1
+        while k < 8:
+            if visit == "on" and k - 1 in self.gaps: break                  # tried before
+            here = k if (yield from self.go(pts[k], names[k], exact=False)) else k + 1 if k < 7 and (yield from self.go(pts[k + 1], names[k + 1], exact=False)) else None
+            if here is None: self.gaps.add(k - 1); self.say("no_way", name=f"from {names[k - 1]} to {names[k]}"); break
+            if here > k: self.say("waypoint", name=names[k], ok=False)
+            yield from arrive(here); k = here + 1
+        whole = k == 8; ok = yield from self.home(1 if whole else -1)
+        if not whole:
+            for n in range(7, k - 1, -1):
+                if not (yield from self.go(pts[n], names[n], exact=False)): self.gaps.add(n); self.say("no_way", name=f"from {names[(n + 1) % 8]} to {names[n]}"); break
+                yield from arrive(n)
+            if visit != "on" and not visit.startswith("away"):              # what neither way leads to is shown all the same
+                for n in [n for n in range(1, 8) if n not in got]:
+                    near = sorted((np.array([x, y]) for x in np.arange(-3, 3.1, .5) for y in np.arange(-3, 3.1, .5)), key=np.linalg.norm); spot = next((pts[n] + d for d in near if self.free(*(pts[n] + d), {})), None)
+                    if spot is None: self.say("not_reached", place=names[n], visit=visit); continue
+                    ahead = pts[(n + 1) % 8] - pts[n]; yield from self.put_back(names[n], spot, math.degrees(math.atan2(ahead[1], ahead[0]))); yield from self.look_round(f"{names[n]} (put there)", visit); shown.append(n)
+                    if n < 7 and n + 1 not in got: yield from self.go(pts[n + 1], names[n + 1], exact=False)       # and the street from there
+            yield from self.home()
+        self.say("round_the_block", ok=bool(ok and whole), corners_reached=len(got), of=7, gaps=sorted(self.gaps), put_there=shown); return ok and whole
 
     def _run(self, plan):
         yield from self.hold(2)
@@ -237,7 +293,7 @@ class Pilot:
 
     def _leg(self, leg):
         name, *arg = leg.split(":"); visit = arg[0] if arg else "first"
-        if name == "start": yield from (self.back_to("start", visit) if "start" in self.places else self.look_round("start", visit))
+        if name == "start": yield from (self.home() if "start" in self.places else self.hold(0)); yield from self.look_round("start", visit)
         elif name == "push": yield from self.push("start")
         elif name == "shop": yield from self.visit("hardware_shop", visit, inner="restroom", push=visit == "first")
         elif name in ("block", "block_rooms"): yield from self.around(visit, (("cafe", "west"), ("laundry", "north")) if name == "block_rooms" else (), first=visit == "first")
@@ -255,7 +311,7 @@ class Pilot:
         if not self.done and (self.out / "stop").exists(): self.say("stopped"); self.done = True         # out of time: quit as a player would, so that the world is saved
         self.hands = (float(f), 0, 0, 0); self.me.press(self.hands)
         with self.me.lock: self.me.mouse = [-left / self.mouse, 0.]; self.me.use = bool(use)
-        self.made += frames; return original(frames, extra)
+        self.made += frames; self.trail.append((self.xy(), self.room())); return original(frames, extra)
 
 
 def attach(out, plan):
