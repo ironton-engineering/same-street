@@ -268,15 +268,17 @@ class Actors:
 class Street(Actors):
     """Passers-by and cars on ways found in the engine's own walls and floors (live/ground.py). New ones come as the player moves on."""
 
+    GROWN = 0.01        # how much the walls must have grown for a new map: a painted place adds some 3% to a block
+
     def __init__(self, people: int = 5, cars: int = 1, seed: int = 0, far: float = 20.0, shapes=(), folk=(), alive=ALIVE):
         super().__init__([], shapes=shapes, folk=folk, alive=alive)
         self.people, self.many, self.seed, self.far, self.at, self.job, self.pool, self.n = people, cars, seed, far, None, None, None, 0
-        self.map = None         # (which walls it was made from, Ground)
+        self.map = None         # ((whose walls, how many), Ground)
 
     def _look(self, voxels, eye, known):
-        """Runs beside the game: the map, and ways for whoever is missing. The map of a whole block takes two seconds of plain Python, in which the
-        game's own thread gets its turn only now and then, so it is made again only when walls were added."""
-        if self.map is None or self.map[0] != voxels.which:
+        """Runs beside the game: ways for whoever is missing. The map of a whole block takes two seconds of plain Python, in which the game's own thread
+        gets its turn only now and then, so it is made at the start, before anything is drawn, and again only when a new place was painted."""
+        if voxels is not None:
             self.map = voxels.which, Ground(voxels)
         g = self.map[1]
         return g, g.strolls(known, eye, self.far, self.seed + self.n), g.lane(eye) if self.many else None
@@ -289,8 +291,10 @@ class Street(Actors):
             self.pool = ThreadPoolExecutor(1, thread_name_prefix="street")
         if self.job is None and (self.at is None or np.hypot(*(eye - self.at)) > 6.0):
             self.w = [w for w in self.w if np.hypot(*(np.asarray(w.path) - eye).T).min() < self.far]            # they have walked out of sight
-            which = id(field), len(field._voxels)
-            copy = type("Walls", (), dict(voxel_size=field.voxel_size, occ_threshold=field.occ_threshold, which=which, _voxels=dict(field._voxels) if self.map is None or self.map[0] != which else {}))()
+            which, old = (id(field), len(field._voxels)), self.map and self.map[0]
+            copy = None
+            if old is None or old[0] != which[0] or abs(which[1] - old[1]) > self.GROWN * old[1]:
+                copy = type("Walls", (), dict(voxel_size=field.voxel_size, occ_threshold=field.occ_threshold, which=which, _voxels=dict(field._voxels)))()
             self.at, self.job = eye, self.pool.submit(self._look, copy, eye, self.people - len(self.w))
         if self.job is not None and (wait or self.job.done()):
             (g, strolls, lane), self.job = self.job.result(), None

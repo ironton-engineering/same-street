@@ -39,5 +39,6 @@ real_ground, A.Ground = A.Ground, lambda v: made.append(1) or real_ground(v)
 field = types.SimpleNamespace(voxel_size=.14, occ_threshold=.5, _voxels={(i, j, 0): [1, 1, 0, 0, 1, 0] for i in range(60) for j in range(60)})
 for x in (0, 7, 14, 21): s.tend(field, (x, 0), 0.0, wait=True)
 assert len(made) == 1, "one map for one street"
-field._voxels[99, 99, 3] = [1, 1, 1, 0, 0, 0]; s.tend(field, (30, 0), 0.0, wait=True); assert len(made) == 2, "a new wall, a new map"
-print("the map is kept until walls are added: ok")
+field._voxels[99, 99, 3] = [1, 1, 1, 0, 0, 0]; s.tend(field, (30, 0), 0.0, wait=True); assert len(made) == 1, "a single cell is no new place"
+field._voxels.update({(i, j, 0): [1, 1, 0, 0, 1, 0] for i in range(60, 64) for j in range(60)}); s.tend(field, (40, 0), 0.0, wait=True); assert len(made) == 2, "a new place, a new map"
+print("the map is made at the start, and again only for a new place: ok")

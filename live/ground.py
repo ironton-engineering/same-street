@@ -130,23 +130,22 @@ class Ground:
 
     def lane(self, near, width: float = 1.6, least: float = 14.0):
         """The longest straight line past `near` with `width` metres free on both sides. -> (start, end) or None"""
-        wide, best = self.seen & (self.room > width), None
-        for off in np.arange(-5, 5.1, .5):
-            for deg in range(0, 180, 3):
-                u = np.array([math.cos(math.radians(deg)), math.sin(math.radians(deg))])
-                p0, ends = np.asarray(near[:2], float) + off * np.array([-u[1], u[0]]), []
-                for s in (1, -1):
-                    k = 0.0
-                    while k < 40:
-                        c = self.cell(p0 + s * u * k)
-                        if not (0 <= c[0] < wide.shape[0] and 0 <= c[1] < wide.shape[1] and wide[c]):
-                            break
-                        k += CELL
-                    ends.append(p0 + s * u * k)
-                long = math.dist(*ends) - 0.15 * abs(off)
-                if long > least and (best is None or long > best[0]):
-                    best = (long, np.array(ends[::-1]))
-        return None if best is None else best[1]
+        wide = self.seen & (self.room > width)
+        turn, off = np.radians(np.arange(0, 180, 3)), np.arange(-5, 5.1, .5)
+        u = np.stack([np.cos(turn), np.sin(turn)], -1)
+        p0 = np.asarray(near[:2], float) + off[:, None, None] * np.stack([-u[:, 1], u[:, 0]], -1)              # off, turn, xy
+        k = np.arange(0, 40, CELL)
+        ends, far = [], []
+        for s in (1, -1):                                                   # every line at once: a loop over them held up the drawing thread
+            c = np.floor((p0[:, :, None] + s * u[:, None] * k[:, None]) / CELL).astype(int) - self.lo
+            x, y = c[..., 0], c[..., 1]
+            on = (x >= 0) & (x < wide.shape[0]) & (y >= 0) & (y < wide.shape[1])
+            on[on] = wide[x[on], y[on]]
+            far.append(on.cumprod(-1).sum(-1) * CELL)
+            ends.append(p0 + s * u * far[-1][..., None])
+        long = far[0] + far[1] - 0.15 * np.abs(off)[:, None]
+        a, b = np.unravel_index(int(long.argmax()), long.shape)
+        return np.array([ends[1][a, b], ends[0][a, b]]) if long[a, b] > least else None
 
     def picture(self, ways=(), scale: int = 6):
         """Top view, north up: grey floor, black in the way, coloured ways."""
