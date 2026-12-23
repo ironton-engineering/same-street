@@ -11,15 +11,21 @@ import time
 import numpy as np
 import torch
 
+from .around import as_view, whole
 from .imagine import Imaginer, _dilate, _erode
 from .lift import align_depth
-from .memory import FEATHER, fill_holes, look_pose
+from .memory import FEATHER, fill_holes, look_pose, pixel_rays
 from .pano import ENLARGE, TIDY, enlarge, redraw
 from .station import solve_depths
 
 TALL, PH, PW = 120.0, 960, 2880         # a plan: degrees from bottom to top, pixels
+INSIDE = ("The camera stands inside one small closed room, with its own walls, floor and ceiling all the way round. ")
+ENTRANCE = ("Behind the camera is the front of the shop: a shut glass entrance door between large display windows, with daylight and the street outside. ")
+PRIVATE = ("There are no windows. Behind the camera is one plain shut wooden door. ")
+SHUT = ("The same photograph, with the narrow inner door closed: a shut painted wooden door with a handle fills the doorway, so the room behind it cannot be "
+        "seen. Everything else is exactly the same. ")
 RUNS = ("The street passes straight through this spot: in one direction it runs away to a far vanishing point, and in the opposite direction it "
-        "also runs away to a far vanishing point, with buildings along both sides. ")
+        "also runs away to a far vanishing point. ")
 MEND = ("This is a badly damaged 360 degree street view panorama. Buildings, trees and clouds in it are torn, stretched, doubled or cut into pieces. "
         "Paint the undamaged photograph of the same place: whole straight buildings, whole trees with straight trunks, whole cars, one even sky with natural "
         "clouds. Keep the same buildings, streets, shops and trees in the same positions with the same colours and light. No people. Seamless "
@@ -30,12 +36,40 @@ def ring(n: int, pitch: float = 0.0) -> list[tuple[float, float]]:
     return [(360 / n * k, pitch) for k in range(n)]
 
 
+def surround(mem, pos, yaw0: float, sure: float = 0.35, allow_sky=True, hide=None, zones=None, H: int = PH, W: int = PW, tall: float = TALL):
+    """What memory shows around `pos`, in a plan's layout: picture, where it can be trusted, and which of it is sky. Six square views, stitched."""
+    from live.plan360 import sphere_dirs
+    d, S = sphere_dirs(H, W, yaw0, tall, mem.device), int(W / 4 * 1.6) // 16 * 16
+    K = np.array([[S / 2.2, 0, S / 2], [0, S / 2.2, S / 2], [0, 0, 1]], np.float32)       # a little over 90 degrees
+    out, best = torch.zeros(H, W, 3, device=mem.device), torch.zeros(H, W, device=mem.device)
+    known, sky = (torch.zeros(H, W, dtype=torch.bool, device=mem.device) for _ in range(2))
+    for yaw, pitch in ((yaw0, 0), (yaw0 - 90, 0), (yaw0 + 90, 0), (yaw0 + 180, 0), (yaw0, 89.9), (yaw0, -89.9)):
+        c2w = look_pose(pos, yaw, pitch)
+        r = mem.render(c2w, K, S, S, None, limit=64, allow_sky=allow_sky, zones=zones)
+        ok, inf = r["known"] & (r["sharp"] > sure), torch.isinf(r["depth"])
+        if hide is not None:
+            C = mem._t(c2w)
+            ok &= inf | ~hide(C[:3, 3] + torch.where(torch.isfinite(r["depth"]), r["depth"], 1e4)[..., None] * (pixel_rays(mem._t(K), S, S) @ C[:3, :3].T))
+        c = d @ mem._t(c2w)[:3, :3]
+        z = c[..., 2]
+        g = torch.stack([(c[..., 0] / z.clamp(min=1e-3) * K[0, 0] + K[0, 2]) / S, (c[..., 1] / z.clamp(min=1e-3) * K[1, 1] + K[1, 2]) / S], -1) * 2 - 1
+        x = torch.cat([r["rgb"] * ok[..., None], ok[..., None].float(), inf[..., None].float()], -1).permute(2, 0, 1)[None]
+        smp = torch.nn.functional.grid_sample(x, g[None], mode="bilinear", align_corners=False)[0]
+        take = (z > best) & (g.abs().amax(-1) < 1)
+        best = torch.where(take, z, best)
+        known, sky = torch.where(take, smp[3] > 0.99, known), torch.where(take, smp[4] > 0.01, sky)
+        out = torch.where(take[..., None], (smp[:3] / smp[3:4].clamp(min=1e-3)).permute(1, 2, 0), out)
+    return out.clamp(0, 1), known, sky & known
+
+
 class Spots:
     VIEWS = ring(12) + ring(8, 34.0) + ring(8, -34.0)
 
     def __init__(self, im: Imaginer, say=lambda *a: None, judge=None):
         """judge(u8 panorama, its height in degrees) -> how many percent of it are broken, map. eval.broken.Broken().pano is one."""
         self.im, self.say, self.judge, self.made = im, say, judge, []       # made: every finished panorama (pos, heading, picture)
+        from .same import Same
+        self.same = Same()
 
     # ------------------------------------------------------------ looking at a panorama
     def view(self, pano, pos, head, yaw, pitch=0.0):
@@ -72,53 +106,64 @@ class Spots:
         return torch.roll(pano, round(by / 360 * pano.shape[1]), 1)
 
     # ------------------------------------------------------------ storing one
-    def put(self, pano, pos, head, scene="", zone=None, state=None, inside=None, sky=True) -> dict:
+    def put(self, pano, pos, head, scene="", zone=None, state=None, inside=None, sky=True, eye=None) -> dict:
         """Cut the finished panorama into pictures, find all their depths together and store them as one spot.
         inside(points H W 3) -> bool: which surfaces belong to this place, for rooms that must not stick out of their building."""
         im, mem = self.im, self.im.mem
         K, spot = mem._t(im.K), 1 + max([f.spot for f in mem.frames if f.spot is not None], default=-1)
         cams = [mem._t(look_pose(pos, head + a, p)) for a, p in self.VIEWS]
         pics = [(self.view(pano, pos, head, head + a, p) * 255 + 0.5).clamp(0, 255).byte() for a, p in self.VIEWS]
-        z = torch.stack([im.lifter(p, im.fov_x)["depth"] for p in pics])
+        got = [im.lifter(p, im.fov_x) for p in pics]
+        z, normal = torch.stack([g["depth"] for g in got]), torch.stack([g["normal"] for g in got])
+        del got
         old = None
         if mem.frames:                                              # what earlier spots say, for size and place
             old = torch.stack([torch.where(r["known"] & (r["sharp"] > 0.2), r["depth"], torch.nan) for r in
                                (mem.render(c, K, im.h, im.w, state, allow_sky=False, zones=None if zone is None else (zone,)) for c in cams)])
             if float(torch.isfinite(old).float().mean()) < 0.02:
                 old = None
-        z, info = solve_depths(z, torch.stack(cams), K, float(im.eye), old)
+        eye = float(im.eye if eye is None else eye)
+        z, info = solve_depths(z, torch.stack(cams), K, eye, old)                 # every view on one scale
+        dist, more = whole(z, normal, torch.stack(cams), K, head, eye, old)       # then one distance for every direction
+        info.update(more)
+        z = torch.stack([as_view(dist, c, K, im.h, im.w, head) for c in cams])
         xs = (torch.arange(im.w, device="cuda") - im.w / 2).abs().expand(im.h, im.w)
         ys = (torch.arange(im.h, device="cuda") - im.h / 2).abs()[:, None].expand(im.h, im.w)
         for (a, p), pic, c, d in zip(self.VIEWS, pics, cams, z):
             half = np.tan(np.radians(180 / (12 if p == 0 else 8))) * float(K[0, 0])
             own = xs < half * (1 if p == 0 else 1.3) + FEATHER
+            own &= ~torch.isnan(d)
+            d = torch.nan_to_num(d, nan=torch.inf, posinf=torch.inf)
             if p != 0:                                              # the slanted rings only show what the level one can't
                 own &= ys < im.h / 2 - 4
             if inside is not None:
-                from .memory import pixel_rays
                 pts = c[:3, 3] + torch.where(torch.isfinite(d), d, 1e4)[..., None] * (pixel_rays(K, im.h, im.w) @ c[:3, :3].T)
                 own &= inside(pts) | (torch.isinf(d) & sky)
             mem.add(pic, d, c, im.K, own, scene, state, zone, sky=sky, spot=spot)
-        return {"spot": spot, **info}
+        return {"spot": spot, "dist": dist, **info}
 
     # ------------------------------------------------------------ making one
     @torch.no_grad()
-    def first(self, photo, pos, head, scene, seeds=range(6), far: float = 30.0, most: float = 3.0, zone=None) -> dict:
-        """The first plan with a street of `far` metres both ways and at most `most` percent broken, or the best there was."""
+    def first(self, photo, pos, head, scene, seeds=range(6), far: float = 30.0, most: float = 3.0, zone=None, place=None, fine=True, store=True) -> dict:
+        """The first plan with a street of `far` metres both ways and at most `most` percent broken, or the best there was. No photo = from words alone.
+        place(how far one sees every 10 degrees from `head`) -> (pos, head): lets the caller decide where it stands once it is painted."""
         from live.level import camera_tilt
         from live.plan360 import PLAIN, paint_round, seen_from
         from .memory import Memory
         im, t0 = self.im, time.time()
         im.painter.encode([PLAIN + RUNS + scene, TIDY + scene, ENLARGE])
-        z = im.lifter(photo, im.fov_x)["depth"]
-        tilt, _, flat = camera_tilt(z, im.mem._t(im.K))
-        c2w = look_pose(pos, head, tilt if flat > 0.4 and abs(tilt) < 15 else 0.0)
+        img, known, sky, lend = torch.full((PH, PW, 3), 0.5, device="cuda"), *torch.zeros(2, PH, PW, dtype=torch.bool, device="cuda"), None
+        if photo is not None:
+            z = im.lifter(photo, im.fov_x)["depth"]
+            tilt, _, flat = camera_tilt(z, im.mem._t(im.K))
+            c2w = look_pose(pos, head, tilt if flat > 0.4 and abs(tilt) < 15 else 0.0)
 
-        def spread(pic, H, W):
-            lend = Memory(); lend.add(pic, torch.full(pic.shape[:2], 10.0, device="cuda"), c2w, im.K, sky=False)
-            return seen_from(lend, pos, head, H, W, TALL)[:2]
-        img, known = spread(photo, PH, PW)
-        sky = spread((_dilate(torch.isinf(z), 6)[..., None] * 255).byte().expand(-1, -1, 3), PH, PW)[0][..., 0] > 0.5
+            def spread(pic, H, W):
+                keep = Memory(); keep.add(pic, torch.full(pic.shape[:2], 10.0, device="cuda"), c2w, im.K, sky=False)
+                return seen_from(keep, pos, head, H, W, TALL)[:2]
+            img, known = spread(photo, PH, PW)
+            sky = spread((_dilate(torch.isinf(z), 6)[..., None] * 255).byte().expand(-1, -1, 3), PH, PW)[0][..., 0] > 0.5
+            lend = spread(photo, PH * 2, PW * 2) if fine else None
         shown = torch.where(known[..., None], img, 0.5)
         best = None
         for s in seeds:
@@ -133,25 +178,84 @@ class Spots:
             if a[2] >= far and not bad > most:
                 break
         b, a, s, _, bad = best
-        big = enlarge(im.painter, b, 2, 0.7, s, lend=spread(photo, PH * 2, PW * 2))
-        self.made.append((np.asarray(pos, float), float(head), big))
-        return {"plan": b, "pano": big, "ways": a, "seed": s, "broken": bad, "broken_big": self.broken(big), **self.put(big, pos, head, scene, zone), "seconds": time.time() - t0}
+        big = enlarge(im.painter, b, 2, 0.7, s, lend=lend) if fine else b
+        see = self.sight(big, pos, head, 10.0)
+        if place is not None:
+            pos, head = place(see)
+        o = {"plan": b, "pano": big, "ways": a, "seed": s, "broken": bad, "pos": tuple(float(v) for v in pos), "head": float(head)}
+        if store:
+            self.made.append((np.asarray(pos, float), float(head), big))
+            o.update(self.put(big, pos, head, scene, zone))
+        return {**o, "seconds": time.time() - t0}
 
     @torch.no_grad()
-    def along(self, pos, head, scene, seed: int = 0, zone=None, allow_sky=True, sure: float = 0.35, passes: int = 2, fine: bool = True, store: bool = True) -> dict:
-        """sure: memory stretched more than this isn't shown at all. passes: the later ones tidy what the first one copied from the damage.
-        fine: enlarge the result, which takes most of the time.
-        Showing the painter the last finished panorama as well looks best of all, but it copies that view and never moves (exp34)."""
-        from live.plan360 import seen_from
+    def shut(self, photo, seed: int = 0):
+        """The photo of a room with its inner door closed. A closed door is the state every door starts in; what lies behind it is a place of its own."""
+        self.im.painter.encode([SHUT])
+        x = photo[:photo.shape[0] // 16 * 16, :photo.shape[1] // 16 * 16].float() / 255
+        return (redraw(self.im.painter, x, SHUT, 1.0, seed, win=(60, 100), ring=False) * 255 + 0.5).byte()
+
+    @torch.no_grad()
+    def room(self, photo, pos, head, scene, private=False, seeds=range(3), most: float = 3.0, zone=None, state=None, inside=None, eye=None, store=True) -> dict:
+        """A closed room round `pos`, seen as in `photo` when facing `head`; no photo = from words alone. private: a windowless back room.
+        The first try without a hole in its walls is kept."""
+        from live.level import camera_tilt
+        from live.plan360 import PLAIN, paint_round, seen_from
+        from .memory import Memory
         im, t0 = self.im, time.time()
-        img, known, _ = seen_from(im.mem, pos, head, PH, PW, TALL, None, allow_sky, sure)
-        im.painter.encode([MEND + scene, TIDY + scene, ENLARGE])
-        torn = b = fill_holes(img, known)
-        for i in range(passes):
-            b = redraw(im.painter, b, (TIDY if i else MEND) + scene, start=1.0, seed=seed + i, win=(60, 180))
-        o = {"torn": torn, "plan": b, "broken": self.broken(b)}
+        plain = PLAIN.replace("street view", "indoor") + INSIDE + (PRIVATE if private else ENTRANCE) + scene
+        tidy = TIDY.replace("street view", "indoor").replace(", with one even sky and no", ", with no").replace("building, tree and cloud", "wall, shelf and object")
+        tidy = tidy.replace("buildings, streets, trees, signs, furniture, parked cars, shadows", "walls, doors, windows, shelves, furniture, signs, shadows") + INSIDE + scene
+        im.painter.encode([plain, tidy, ENLARGE])
+        img, known = torch.full((PH, PW, 3), 0.5, device="cuda"), torch.zeros(PH, PW, dtype=torch.bool, device="cuda")
+        lend = None
+        if photo is not None:
+            tilt, _, flat = camera_tilt(im.lifter(photo, im.fov_x)["depth"], im.mem._t(im.K))
+            keep = Memory(); keep.add(photo, torch.full(photo.shape[:2], 10.0, device="cuda"), look_pose(pos, head, tilt if flat > 0.4 and abs(tilt) < 15 else 0.0), im.K, sky=False)
+            img, known, _ = seen_from(keep, pos, head, PH, PW, TALL)
+            lend = seen_from(keep, pos, head, PH * 2, PW * 2, TALL)[:2]
+        best = None
+        for s in seeds:
+            b = paint_round(im.painter, torch.where(known[..., None], img, 0.5), _erode(known, 2), plain, s)
+            b = redraw(im.painter, b, tidy, start=1.0, seed=s, win=(60, 180))
+            see, bad = self.sight(b, pos, head), self.broken(b)
+            hole = 100 * float((see > 12).mean())                                   # looking further than 12 m is not a room (a shop window may be)
+            self.say(f"room {s}: {bad:.1f}% broken, walls {np.percentile(see, 10):.1f} to {np.percentile(see, 90):.1f} m away, {hole:.0f}% of directions open")
+            cost = (0.0 if np.isnan(bad) else bad) + max(0.0, hole - (0 if private else 25))
+            if best is None or cost < best[0]:
+                best = (cost, b, s, bad, see)
+            if cost <= most:
+                break
+        _, b, s, bad, see = best
+        big = enlarge(im.painter, b, 2, 0.7, s, lend=lend)
+        o = {"plan": b, "pano": big, "seed": s, "broken": bad, "walls": [round(float(v), 1) for v in see]}
         if store:
-            o["pano"] = enlarge(im.painter, b, 2, 0.7, seed) if fine else b
-            self.made.append((np.asarray(pos, float), float(head), o["pano"]))
-            o.update(broken_big=self.broken(o["pano"]), **self.put(o["pano"], pos, head, scene, zone))
+            o.update(self.put(big, pos, head, scene, zone, state, inside, sky=False, eye=eye))
         return {**o, "seconds": time.time() - t0}
+
+    @torch.no_grad()
+    def along(self, pos, head, scene, seeds=(0, 1, 2), zone=None, allow_sky=True, sure: float = 0.35, passes: int = 1, fine: bool = False,
+              enough: float = 80.0, hide=None, words: str = "", inside=None) -> dict:
+        """The next spot, painted from what memory shows there. The first try that still shows the same buildings is kept, or the best of them.
+        sure: memory stretched more than this isn't shown at all. hide(points H W 3) -> bool: remembered things that must not stand here,
+        such as a wall across a street that is known to be open. fine: enlarge the result, which takes most of the time."""
+        im, t0 = self.im, time.time()
+        img, known, sky = surround(im.mem, pos, head, sure, allow_sky, hide)
+        im.painter.encode([MEND + words + scene, TIDY + words + scene, ENLARGE])
+        torn, best, tried = fill_holes(img, known), None, []
+        for s in seeds:
+            b = torn
+            for i in range(passes):
+                b = redraw(im.painter, b, (TIDY if i else MEND) + words + scene, start=1.0, seed=s + 10 * i, win=(60, 180))
+            like, bad = self.same(torn, known, b, TALL, sky), self.broken(b)
+            tried.append((round(like["same"]), round(like["worst"]), bad))
+            score = 0.5 * like["same"] + 0.5 * like["worst"] - (0.0 if np.isnan(bad) else 3 * bad)
+            if best is None or score > best[0]:
+                best = (score, b, like, bad)
+            if like["worst"] >= enough and not bad > 3:
+                break
+        _, b, like, bad = best
+        pano = enlarge(im.painter, b, 2, 0.7, seeds[0]) if fine else b
+        self.made.append((np.asarray(pos, float), float(head), pano))
+        return {"torn": torn, "plan": b, "pano": pano, "same": like["same"], "worst": like["worst"], "worst_at": like["at"], "broken": bad, "tried": tried,
+                **self.put(pano, pos, head, scene, zone, inside=inside), "seconds": time.time() - t0}

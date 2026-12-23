@@ -1,0 +1,31 @@
+"""The chain of exp35 again, with one shared depth per spot and a check that it stays the same street.
+python bench/exp36_shared_depth.py <first panorama.jpg> <heading> <way> <scene.txt> <photo for the lens> <out folder> [gap m ...]"""
+import sys, time
+from pathlib import Path
+ROOT = Path(__file__).resolve().parents[1]; sys.path.insert(0, str(ROOT))
+import numpy as np, torch
+from PIL import Image
+from live.gpu import gpu_lock
+from neural.imagine import Imaginer, Painter
+from neural.lift import Lifter
+from neural.memory import Memory, fill_holes, look_pose
+from neural.spot import PH, PW, Spots, surround
+pano, yaw0, way, SC, photo, out = sys.argv[1], float(sys.argv[2]), float(sys.argv[3]), open(sys.argv[4]).read().strip(), sys.argv[5], Path(sys.argv[6]); gaps = [int(g) for g in sys.argv[7:]] or [8, 4]
+out.mkdir(parents=True, exist_ok=True); H, W, p0 = 704, 1280, np.array([0., -20.])
+save = lambda x, n: Image.fromarray((x * 255 + .5).clamp(0, 255).byte().cpu().numpy()).save(out / n, quality=92)
+tell = lambda n, o: print(n, {k: round(v, 1) if isinstance(v, float) else v for k, v in o.items() if k not in ("plan", "pano", "torn", "dist")}, f"peak {torch.cuda.max_memory_allocated() / 2**30:.1f} GiB", flush=True)
+load = lambda p, s=None: torch.from_numpy(np.asarray(Image.open(p).convert("RGB") if s is None else Image.open(p).convert("RGB").resize(s, Image.LANCZOS)).copy()).cuda()
+with gpu_lock(), torch.no_grad():
+    judge = None
+    if (ROOT / "eval/weights/broken.pt").exists():
+        from eval.broken import Broken
+        judge = Broken().pano
+    L = Lifter(); K = L(load(photo, (W, H)))["K"].cpu().numpy(); P = Painter(fast=True); mem = Memory(); im = Imaginer(mem, K, H, W, painter=P, lifter=L); S = Spots(im, print, judge); first = load(pano).float() / 255; d = look_pose((0, 0, 0), way)[:2, 2]
+    t = time.time(); o = S.put(first, (*p0, 1.65), yaw0, SC); tell(f"stored in {time.time() - t:.0f} s", o); mem.save(out / "mem_0")
+    for x in (4, 8, 12):
+        a, k, _ = surround(mem, (*(p0 + d * x), 1.65), way); save(fill_holes(a, k), f"warp_{x:02d}.jpg")
+    for gap in gaps:
+        m = Memory.load(out / "mem_0"); S.im = Imaginer(m, K, H, W, painter=P, lifter=L); S.made = [((*p0, 1.65), yaw0, first)]
+        for i in range(1, 16 // gap + 1):
+            q = S.along((*(p0 + d * gap * i), 1.65), way, SC); tell(f"{gap}m steps, at {gap * i} m", q); save(q["plan"], f"{gap}m_at{gap * i:02d}.jpg"); save(q["torn"], f"{gap}m_torn{gap * i:02d}.jpg")
+        m.save(out / f"mem_{gap}m")

@@ -1,0 +1,54 @@
+"""One distance map per panorama, on a made-up street: a wall whose windows were measured wrong, a palm cut in two by the seam between two views, flat ground."""
+import sys, unittest
+from pathlib import Path
+import numpy as np, torch
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from neural.around import as_view, whole
+from neural.memory import look_pose, pixel_rays
+torch.set_num_threads(4)
+EYE, h, w, HEAD = 1.65, 176, 320, 90.0
+K = torch.tensor([[256., 0, 160], [0, 256., 88], [0, 0, 1]])
+VIEWS = [(360 / 12 * k, 0.) for k in range(12)] + [(45. * k, p) for p in (34., -34.) for k in range(8)]
+
+
+def scene(c):
+    """True camera-z depth and surface direction: ground, walls 9 m left and right of the road, one trunk 0.4 m thick 6 m ahead."""
+    o, d = c[:3, 3], pixel_rays(K, h, w) @ c[:3, :3].T
+    t = torch.full((h, w), torch.inf); n = torch.zeros(h, w, 3)
+    def hit(s, ok, nrm):
+        nonlocal t, n
+        m = ok & (s > 0.1) & (s < t); t = torch.where(m, s, t); n = torch.where(m[..., None], nrm, n)
+    s = -o[2] / d[..., 2]; hit(s, d[..., 2] < 0, torch.tensor([0., 0, 1]))
+    for x in (-9., 9.):
+        s = (x - o[0]) / d[..., 0]; p = o + s[..., None] * d; hit(s, (p[..., 2] < 14) & (p[..., 1].abs() < 60), torch.tensor([-1. if x > 0 else 1., 0., 0]))
+    q = o[:2] - torch.tensor([1.0, 6.0]); a, b, e = (d[..., :2] ** 2).sum(-1), (d[..., :2] * q).sum(-1), (q ** 2).sum() - 0.04
+    disc = b * b - a * e; s = (-b - disc.clamp(min=0).sqrt()) / a; p = o + s[..., None] * d
+    hit(s, (disc > 0) & (p[..., 2] < 7), torch.nn.functional.normalize((p - torch.tensor([1., 6., 0])) * torch.tensor([1., 1, 0]), dim=-1))
+    return t, n @ c[:3, :3]
+
+
+class Around(unittest.TestCase):
+    def test_upright_flat_and_whole(self):
+        cams = torch.stack([torch.as_tensor(look_pose((0, 0, EYE), HEAD + a, p)).float() for a, p in VIEWS]); true, nrm = zip(*(scene(c) for c in cams)); z = []
+        for (a, p), t, c in zip(VIEWS, true, cams):
+            pts = c[:3, 3] + torch.where(torch.isfinite(t), t, 0.)[..., None] * (pixel_rays(K, h, w) @ c[:3, :3].T)
+            wrong = 1 + 0.06 * torch.sin(pts[..., 2] * 0.9)                                  # walls bulge with height
+            t = torch.where(pts[..., 0].abs() > 8.9, t * wrong, t)
+            trunk = (pts[..., :2] - torch.tensor([1., 6.])).norm(dim=-1) < 0.21
+            z.append(torch.where(trunk & (p > 0), t * 1.15, t))                                # the slanted view puts the crown a metre further off
+        dist, info = whole(torch.stack(z), torch.stack(nrm), cams, K, HEAD, EYE, h=480, w=1440, iters=600)
+        print({k: round(v, 3) for k, v in info.items()})
+        self.assertGreater(info["lean_was"], 5); self.assertLess(info["lean"], 1.0)
+        err = lambda c: torch.log(as_view(dist, c, K, h, w, HEAD) / scene(c)[0])
+        c = cams[0]; e = err(c); t = scene(c)[0]; pts = c[:3, 3] + torch.where(torch.isfinite(t), t, 0.)[..., None] * (pixel_rays(K, h, w) @ c[:3, :3].T)
+        ground = (pts[..., 2].abs() < 0.01) & (t < 12); self.assertLess(float(e[ground].abs().nanmedian()), 0.01)
+        # one trunk: the same distance over the ground from its foot to its top
+        top = []
+        for p in (-10., 10., 25., 40.):
+            c = torch.as_tensor(look_pose((0, 0, EYE), np.degrees(np.arctan2(6, 1)), p)).float(); v = as_view(dist, c, K, h, w, HEAD)
+            ray = pixel_rays(K, h, w)[88, 160] @ c[:3, :3].T; top.append(float(v[88, 160] * ray[:2].norm()))
+        print("trunk, metres away at -10, 10, 25, 40 degrees up:", [round(t, 2) for t in top]); self.assertLess(max(top) - min(top), 0.25)
+
+
+if __name__ == "__main__":
+    unittest.main()
