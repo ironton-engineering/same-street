@@ -83,7 +83,7 @@ class Painted(Paged):
         for f in self.frames:
             if f.spot is not None and (zones is None or f.zone is None or f.zone in zones):
                 at.setdefault(f.spot, f.c2w[:3, 3])
-        far = sorted((float((p - c2w[:3, 3]).norm()), s) for s, p in at.items())[:2]
+        far = sorted(zip((torch.stack(list(at.values())) - c2w[:3, 3]).norm(dim=-1).tolist() if at else (), at))[:2]
         if len(far) < 2:
             return out
         x = max(0.0, 1 - (far[1][0] - far[0][0]) / self.MEET)
@@ -604,11 +604,14 @@ class Recall:
         backed = known & (torch.log(was.clamp(min=0.05) / z.clamp(min=0.05)).abs() < 0.25)
         close = (pts[..., :2] - c[:2, 3]).norm(dim=-1) < 0.35 if indoors else ray.norm(dim=-1) < 1.5     # rooms are small: only what the body would touch
         out = {"near": float((solid & close & ~backed).float().mean())}
-        fits = [f for f in self.hint.frames if zones is None or f.zone is None or f.zone in zones]
-        far = lambda f: float((f.c2w[:3, 3] - c[:3, 3]).norm())
-        old = [f for f in self.film._ready.values() if (zones is None or f.zone is None or f.zone in zones) and far(f) > 1.0]
+        fits, old = ([f for f in fs if zones is None or f.zone is None or f.zone in zones] for fs in (self.hint.frames, list(self.film._ready.values())))
+        def by_distance(fs, least=0.0):                                 # all distances in one question to the card, not one for each of 800 pictures
+            if not fs:
+                return []
+            far = (torch.stack([f.c2w[:3, 3] for f in fs]) - c[:3, 3]).norm(dim=-1).cpu().numpy()
+            return [fs[i] for i in np.argsort(far, kind="stable") if far[i] > least]
         air = torch.zeros_like(solid)
-        for mem, frames in ((self.hint, sorted(fits, key=far)[:24]), (self.film, sorted(old, key=far)[:8])):
+        for mem, frames in ((self.hint, by_distance(fits, -1.0)[:24]), (self.film, by_distance(old, 1.0)[:8])):
             with getattr(mem, "lock", None) or contextlib.nullcontext():
                 every, mem.frames = mem.frames, frames
                 air |= mem.seen_empty(pts, slack=0.25)

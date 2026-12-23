@@ -28,6 +28,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]; sys.path[:0] = [str(ROOT), str(ROOT / "live/vendor")]
 G = dict(a.split("=", 1) for a in sys.argv[1:]); SCOUT = G.get("scout"); TEST = "test" in G or SCOUT is not None
 if TEST: os.environ["SDL_VIDEODRIVER"] = "dummy"
+sys.setswitchinterval(5e-4)      # every time the drawing thread waits for the card another thread may take over, and keeps it for this long (5 ms by default)
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 import numpy as np, pygame, torch
 from live.actors import ALIVE, Street as Passers
