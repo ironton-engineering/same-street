@@ -12,7 +12,7 @@ import time
 import numpy as np
 import torch
 
-from .around import hanging, as_view, whole
+from .around import as_view, footings, hanging, whole
 from .imagine import Imaginer, _dilate, _erode
 from .lift import align_depth
 from .memory import FEATHER, fill_holes, fill_round, look_pose, pixel_rays
@@ -270,6 +270,8 @@ class Spots:
         if sky:
             dist, more = hanging(dist, pano, torch.isfinite(more["foot"]))
             info.update(more)
+            dist, more = footings(dist, eye)
+            info.update(more)
         z = torch.stack([as_view(dist, c, K, im.h, im.w, head) for c in cams])
         xs = (torch.arange(im.w, device="cuda") - im.w / 2).abs().expand(im.h, im.w)
         ys = (torch.arange(im.h, device="cuda") - im.h / 2).abs()[:, None].expand(im.h, im.w)
@@ -410,7 +412,13 @@ class Spots:
         self.inner = None                                                              # where the inner door is, degrees left of the middle of the photo
         if not found:
             self.say("no inner door in the photo"); return photo
-        box = max(found, key=lambda d: d["score"])["box_xyxy"]
+        # an open door is a doorway and a leaf beside it: both are painted over, or the leaf stays standing in the room
+        best = max(found, key=lambda d: d["score"])
+        box, tall = list(best["box_xyxy"]), best["box_xyxy"][3] - best["box_xyxy"][1]
+        for d in found:
+            b = d["box_xyxy"]
+            if d["score"] > 0.6 * best["score"] and b[0] < box[2] + 0.1 * tall and b[2] > box[0] - 0.1 * tall and 0.6 < (b[3] - b[1]) / tall < 1.6 and b[2] - b[0] < tall:
+                box = [min(box[0], b[0]), min(box[1], b[1]), max(box[2], b[2]), max(box[3], b[3])]
         self.inner = math.degrees(math.atan2(self.im.K[0, 2] - (box[0] + box[2]) / 2, self.im.K[0, 0]))
         self.im.painter.encode([SHUT])
         x0, y0, x1, y1 = (int(v) for v in box)

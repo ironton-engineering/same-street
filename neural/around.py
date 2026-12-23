@@ -285,6 +285,62 @@ def whole(z: torch.Tensor, normal: torch.Tensor, cams: torch.Tensor, K: torch.Te
                  "left": (float(rz) / first) ** 0.5 if first else 0.0, "uprights": len(stand), "feet": feet, "stand": stand, "foot": foot}
 
 
+def footings(dist: torch.Tensor, eye: float, tall: float = TALL) -> tuple[torch.Tensor, dict]:
+    """A front stands upright down to its foot, and there the ground begins. The depth model rounds that corner off: the last metre of a wall runs towards the
+    camera like a skirt, and is painted like one from the next place. Column by column: where the wall between 1.2 and 2.6 m is upright and what is below
+    it slides without a step and without another upright part down to the ground, it becomes wall down to its foot and level ground from there.
+    A car or a table in front of the wall has a step or an upright side of its own and is left alone. dist h w, metres, on flat ground."""
+    import numpy as np
+    from scipy.ndimage import median_filter
+    H, W = dist.shape
+    q = 2
+    d = dist[q // 2::q, q // 2::q].cpu().numpy().astype(np.float32)
+    h, w = d.shape
+    lat = (0.5 - (np.arange(h) + 0.5) / h) * math.radians(tall)
+    rho = np.where(np.isfinite(d), d, np.nan) * np.cos(lat)[:, None]
+    up = eye + rho * np.tan(lat)[:, None]
+    band = (up > 1.2) & (up < 2.6)
+    n = band.sum(0)
+    with np.errstate(all="ignore"):
+        import warnings
+        warnings.simplefilter("ignore", RuntimeWarning)
+        r = np.nanmedian(np.where(band, rho, np.nan), 0)
+        even = np.nanmedian(np.abs(np.where(band, rho, np.nan) - r), 0) / r < 0.03
+    good = (n >= 5) & even & (r > 2.0) & (r < 45.0)
+    first = np.where(good, h - 1 - np.argmax(band[::-1], 0), h)             # the lowest row of the wall
+    end, state = np.full(w, -1), good.copy()
+    was, stem, total, bad = r.copy(), np.zeros(w), np.zeros(w), np.zeros(w, bool)
+    ground = np.where(lat < -0.02, eye / np.tan(np.maximum(-lat, 1e-4)), np.inf)
+    for y in range(h // 2, h - 4):
+        on = state & (y > first)
+        if not on.any() and y > h // 2 + 40 and not (state & (first >= y)).any():
+            break
+        a, z = rho[y], up[y]
+        gone = on & (~np.isfinite(a) | (np.abs(np.log(np.maximum(a, 0.1) / was)) > 0.05))
+        low = on & ~gone & ((z < 0.08) | (a > 0.97 * ground[y]))
+        body = on & ~gone & ~low & (a < 0.93 * r)
+        dz, da = np.abs(z - up[y - 1]), np.abs(a - rho[y - 1])
+        total += body
+        stem += body & (da < 0.35 * dz)
+        end[low] = y
+        bad |= gone
+        state &= ~(gone | low)
+        was = np.where(on, a, was)
+    skirt = good & (end > 0) & ~bad & (stem < 0.3 * np.maximum(total, 1)) & (total >= np.maximum(3, 0.4 * (end - first)))
+    skirt = median_filter(skirt.astype(np.uint8), 9, mode="wrap") > 0
+    skirt &= good & (end > 0)
+    foot = -np.arctan(eye / np.maximum(r, 0.1))
+    t = lambda x: torch.from_numpy(np.asarray(x)).to(dist.device).repeat_interleave(q)
+    r_, on, y0, y1, foot = t(r.astype(np.float32)), t(skirt), t(first) * q, t(end) * q + 2 * q, t(foot.astype(np.float32))
+    y = torch.arange(H, device=dist.device)[:, None]
+    la = ((0.5 - (torch.arange(H, device=dist.device) + 0.5) / H) * math.radians(tall))[:, None]
+    # below the foot the ground is level until it meets what was measured there
+    last = torch.maximum(y1, ((0.5 - foot / math.radians(tall)) * H).long() + 2)
+    part = on[None] & (y > y0[None]) & (y <= last[None]) & torch.isfinite(dist)
+    wall, floor = r_[None] / torch.cos(la), eye / torch.sin(-la).clamp(min=1e-3)
+    return torch.where(part, torch.where(la > foot[None], wall, floor), dist), {"skirts": 100 * float(skirt.mean())}
+
+
 def hanging(dist: torch.Tensor, pano: torch.Tensor, stems: torch.Tensor, tall: float = TALL) -> tuple[torch.Tensor, dict]:
     """What is left wrong high up in a finished street panorama: patches of sky taken for a ceiling a few metres away, and things that hang in the air, such as a
     crown whose trunk was lost in front of a bright sky. dist h w, inf = sky; pano f32 of any size.

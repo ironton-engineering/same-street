@@ -3,7 +3,7 @@ import sys, unittest
 from pathlib import Path
 import numpy as np, torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from neural.around import as_view, whole
+from neural.around import TALL, as_view, footings, whole
 from neural.memory import look_pose, pixel_rays
 torch.set_num_threads(4)
 EYE, h, w, HEAD = 1.65, 176, 320, 90.0
@@ -49,6 +49,25 @@ class Around(unittest.TestCase):
             ray = pixel_rays(K, h, w)[88, 160] @ c[:3, :3].T; top.append(float(v[88, 160] * ray[:2].norm()))
         print("trunk, metres away at -10, 10, 25, 40 degrees up:", [round(t, 2) for t in top]); self.assertLess(max(top) - min(top), 0.25)
 
+    def test_a_front_stands_down_to_its_foot(self):
+        """A wall 12 m away whose last 1.2 m slides towards the camera is straightened; a car in front of it is not touched."""
+        import math
+        h, w, eye = 960, 2880, 1.65
+        lat = ((0.5 - (torch.arange(h) + 0.5) / h) * math.radians(TALL))[:, None].expand(h, w)
+        ground = torch.where(lat < 0, eye / torch.sin(-lat).clamp(min=1e-3), torch.inf)
+        wall = 12.0 / torch.cos(lat)
+        up = eye + 12.0 * torch.tan(lat)
+        true = torch.minimum(wall, ground)
+        slide = torch.minimum(true, (12.0 - 1.5 * (1.2 - up).clamp(min=0)).clamp(min=3.0) / torch.cos(lat))
+        slide = torch.minimum(slide, ground)
+        slide[:, 1000:1300] = true[:, 1000:1300]
+        car = (up[:, 1000:1300] < 1.0) & (lat[:, 1000:1300] > -math.atan(eye / 6.0))
+        slide[:, 1000:1300] = torch.where(car, 6.0 / torch.cos(lat[:, 1000:1300]), slide[:, 1000:1300])
+        out, info = footings(slide, eye)
+        self.assertGreater(info["skirts"], 80)
+        away = torch.ones(w, dtype=torch.bool); away[990:1310] = False
+        self.assertLess(float(torch.nan_to_num(out / true - 1).abs()[:, away].flatten().kthvalue(int(0.999 * h * int(away.sum())))[0]), 0.03)
+        self.assertTrue(torch.equal(out[:, 1010:1290], slide[:, 1010:1290]))
 
 if __name__ == "__main__":
     unittest.main()
