@@ -1,6 +1,6 @@
 """A walkable block, made from a district's text and pictures. No district has code of its own.
 
-  neural/.venv/bin/python -m neural.block <spec folder> <out folder> [rooms|street|block|all|again] [first seed]
+  neural/.venv/bin/python -m neural.block <spec folder> <out folder> [rooms|street|block|all|again] [first seed] [places to paint again, such as 20,24]
 
 Every street starts from one fresh spot, from its own reference picture if there is one. The streets grow from there in steps of 7 to 8 m, and
 the places that lie furthest from anything fresh are painted last, so they are seen from two sides. Rooms stand behind the doors found
@@ -142,7 +142,8 @@ class Block:
         self.placed.append({"pos": [float(v) for v in o["pos"]], "head": float(o["head"]), "zone": zone, "spot": o["spot"], "name": name})
         Image.fromarray((o["pano"] * 255 + 0.5).clamp(0, 255).byte().cpu().numpy()).save(self.out / f"panos/{o['spot']:02d}_{name}.jpg", quality=90)
         show = {k: (round(v, 1) if isinstance(v, float) else v) for k, v in o.items() if k in ("same", "worst", "worst_at", "broken", "tried", "seconds", "lean_was", "lean", "views_p90", "memory_p90", "walls")}
-        self.say(f"{name} at {[round(v, 1) for v in o['pos']]}, facing {o['head']:.0f}: {show}")
+        torch.cuda.empty_cache()                                            # the painter and thirty places leave little room
+        self.say(f"{name} at {[round(float(v), 1) for v in o['pos']]}, facing {o['head']:.0f}: {show}")
         return o
 
     def stops(self) -> list[tuple[int, tuple[float, float], bool]]:
@@ -163,9 +164,9 @@ class Block:
         depth = {tuple(s["pos"][:2]): 0 for s in self.placed if s["zone"] in ways}
         left = [s for s in self.stops() if not have(s[1]) and (only is None or only(s))]
         while left and steps:
-            def key(s):
+            def key(s):                                                     # never over a gap: what lies one step from something painted comes first
                 near = min(depth, key=lambda q: math.dist(q, s[1]))
-                return (s[2], depth[near], math.dist(near, s[1]))
+                return (s[2], math.dist(near, s[1]) > 9.5, depth[near], math.dist(near, s[1]))
             s = min(left, key=key); left.remove(s)
             i, p, corner = s
             near = min(depth, key=lambda q: math.dist(q, p))
@@ -173,7 +174,10 @@ class Block:
             along = 0.0 if self.flat[i] else 90.0
             if have(p):                                                     # a place in front of a door stands here already
                 depth[p] = 1; continue
-            o = self.S.along((*p, EYE), along, self.text(zone, corner), zone=zone, hide=self.in_a_street)
+            o = self.S.along((*p, EYE), along, self.text(zone, corner), seeds=range(self.seed, self.seed + 3), zone=zone, hide=self.in_a_street)
+            if o["same"] < 60 and not corner:                              # another place altogether: its neighbours show this stretch better
+                self.say(f"street{i + 1} at {p}: only {o['same']:.0f}% the same, left out")
+                self.drop([o["spot"]]); continue
             self.note({**o, "pos": (*p, EYE), "head": along}, zone, f"street{i + 1}{'_corner' if corner else ''}")
             depth[p] = depth[near] + 1
             self.save()
@@ -358,6 +362,13 @@ class Block:
             self.enter(room, door, self.streets[i].zone_id, inner.get(str(i)), photo_of)
         self.save()
 
+    def drop(self, spots) -> None:
+        """Take places out again."""
+        mem = self.S.im.mem
+        mem.frames = [f for f in mem.frames if f.spot not in spots]
+        mem._probe = []                                                     # made anew when first needed
+        self.placed = [s for s in self.placed if s["spot"] not in spots]
+
     def again(self) -> None:
         """Measure every street picture again and keep the pictures: for when the measuring got better."""
         from PIL import Image
@@ -391,12 +402,14 @@ class Block:
         Image.fromarray((torch.cat(rows) * 255 + 0.5).clamp(0, 255).byte().cpu().numpy()).save(self.out / name, quality=88)
 
 
-def main(spec, out, what="all", seed=0):
+def main(spec, out, what="all", seed=0, drop=""):
     from PIL import Image
     from live.gpu import gpu_lock
     from .imagine import Imaginer, Painter
     from .lift import Lifter
     H, W, t0 = 704, 1280, time.time()
+    if (Path(out) / "HOLD").exists():
+        return print("held")
     load = lambda p: torch.from_numpy(np.asarray(Image.open(p).convert("RGB").resize((W, H), Image.LANCZOS)).copy()).cuda()
     with gpu_lock(), torch.no_grad():
         judge = None
@@ -427,6 +440,8 @@ def main(spec, out, what="all", seed=0):
             loaded = Memory.load(done); mem.frames, mem._probe, mem.sky, mem.edits = loaded.frames, loaded._probe, loaded.sky, loaded.edits
             B.placed, B.doors = (json.loads((Path(out) / n).read_text()) for n in ("spots.json", "doors.json"))
             say(f"{len(B.placed)} spots and {len(B.doors)} doors already there")
+        if drop:
+            use(first); B.drop([int(v) for v in drop.split(",")]); say(f"places {drop} taken out")
         if what == "again":
             use(first); B.again(); return
         have = {(s["zone"], s["name"]) for s in B.placed}

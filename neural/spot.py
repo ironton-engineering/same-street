@@ -354,7 +354,7 @@ class Spots:
             pos, head = place(see)
         o = {"plan": b, "pano": big, "ways": a, "seed": s, "broken": bad, "pos": tuple(float(v) for v in pos), "head": float(head)}
         if store:
-            self.made.append((np.asarray(pos, float), float(head), big))
+            self.made.append((np.asarray(pos, float), float(head), big.cpu()))
             o.update(self.put(big, pos, head, scene, zone))
         return {**o, "seconds": time.time() - t0}
 
@@ -502,6 +502,6 @@ class Spots:
         _, b, like, bad = best
         b = b if fix is None else fix(b)
         pano = enlarge(im.painter, b, 2, 0.7, seeds[0]) if fine else b
-        self.made.append((np.asarray(pos, float), float(head), pano))
+        self.made.append((np.asarray(pos, float), float(head), pano.cpu()))
         return {"torn": torn, "firm": good, "plan": b, "pano": pano, "same": like["same"], "worst": like["worst"], "worst_at": like["at"], "broken": bad, "tried": tried,
                 **self.put(pano, pos, head, scene, zone, inside=inside, sky=not room), "seconds": time.time() - t0}
