@@ -27,13 +27,17 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]; sys.path.insert(0, str(ROOT))
 from eval.capture import apart  # noqa: E402
 from eval import objects  # noqa: E402
-from eval.metrics import DEV, LPIPS, card, flicker, revisit, rigid  # noqa: E402
+from eval.broken import paint  # noqa: E402
+from eval.metrics import DEV, LPIPS, card, exposure, flicker, revisit, rigid  # noqa: E402
 
 PLANS = {"quick": ("start,shop:first,straight:first:16,start:return,shop:return,start:again,doors:return", None),
          "route": ("start,push,shop:first,block_rooms:first,start:return,shop:return,doors:return,block:return,start:last", "start:reload,shop:reload,doors:reload,block:reload"),
          "full": ("start,push,shop:first,block_rooms:first,start:return,shop:return,doors:return,away:out:5,start:after5,shop:after5,doors:after5,away:out:30,start:after30,shop:after30,doors:after30,until:60,start:last", "start:reload,shop:reload,doors:reload,block:reload")}
 NAMES = dict(E1="generated, not assembled", E2="second district", P1="layout stays", P2="20 objects unchanged", P3="doors stay as left", P4="same after 5 and 30 minutes", P5="same after reload", C1="solid", C2="space adds up", C3="nothing melts or pops", C4="light agrees", R1="looks filmed", R2="quality does not drift", R3="feels alive", K1="playable", K2="continuous for 60 minutes", M1="offline")
 # A view counts as the same place if it stays under all three. Same place drawn twice by the engine (exp28c): 0.19, 6%, 5 px. Two different places: 0.71, 97%.
+TORN = 8            # percent of a shown picture; see eval/broken.py
+JUMP, JUMPS = 8., 6.  # grey levels in one frame, and how many a minute. 18 real clips: 17 never jump over 6 levels; all together 5.3 a minute, from one phone changing its exposure
+REAL_CONTRAST = (54, 94)  # spread of brightness in the same 18 clips, lowest and highest
 SAME = dict(look=.35, gone=.20, moved_px=16.)
 
 
@@ -74,6 +78,18 @@ class Run:
             if ok: got[w] = cv2.cvtColor(f, cv2.COLOR_BGR2RGB)
         return got
 
+    def pieces(self, spans):
+        """(first frame, pictures) for each stretch (start, length), in order and without overlap, in one pass over the video."""
+        cap, i = cv2.VideoCapture(str(self.d / "video.mp4")), 0
+        for s, k in spans:
+            while i < s and cap.grab(): i += 1
+            out = []
+            while i < min(self.n, s + k):
+                ok, f = cap.read()
+                if not ok: break
+                out.append(cv2.cvtColor(cv2.resize(f, (640, 352), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)); i += 1
+            if len(out) > 1: yield s, out
+
 
 def label(p, text, wide=480):
     p = cv2.resize(p, (wide, wide * p.shape[0] // p.shape[1]), interpolation=cv2.INTER_AREA).copy(); cv2.rectangle(p, (0, 0), (wide, 20), (0, 0, 0), -1); cv2.putText(p, text, (5, 15), cv2.FONT_HERSHEY_SIMPLEX, .45, (255, 255, 255), 1, cv2.LINE_AA); return p
@@ -95,12 +111,19 @@ def depths():
     return read
 
 
+def torn_parts():
+    """How much of each shown picture is torn, smeared or melted, and where."""
+    from eval.broken import Broken
+    with card(): b = Broken()
+    return lambda pics: [(100 * float((m > 0).mean()), m > 0) for m in b.raw(pics)]
+
+
 # ------------------------------------------------------------------ judge
 class Judge:
-    depth = detector = None
+    depth = detector = broken = None
 
     def __init__(self, out):
-        self.out = Path(out); self.runs = [Run(d) for d in (self.out / "play", self.out / "reload") if (d / "frames.f64").exists() and (d / "events.jsonl").exists() and (d / "K.json").exists()]; self.v, self.net = {k: ("not tested", "", []) for k in NAMES}, LPIPS(); self.pics = self.out / "pictures"; self.pics.mkdir(exist_ok=True)
+        self.out = Path(out); self.runs = [Run(d) for d in (self.out / "play", self.out / "reload") if (d / "frames.f64").exists() and (d / "events.jsonl").exists() and (d / "K.json").exists()]; self.broken = self.broken or torn_parts(); self.v, self.net = {k: ("not tested", "", []) for k in NAMES}, LPIPS(); self.pics = self.out / "pictures"; self.pics.mkdir(exist_ok=True)
         if not self.runs or self.runs[0].n < 48: raise SystemExit(f"{self.out}: no recorded frames. Read {self.out}/play/game.log")
         self.need = [set() for _ in self.runs]; self.first, self.later, self.missing = {}, [], []
         for k, r in enumerate(self.runs):
@@ -207,8 +230,17 @@ class Judge:
             f = [got[i] for i in range(s, s + 25) if i in got]
             if len(f) < 25: continue
             f = np.stack(f); w = [x["solid_px"] for x in rigid(f, r.c2w[s:s + 25], r.K) if np.isfinite(x["solid_px"])]; rows.append(dict(frame=int(s), minute=round(r.minute(s), 1), pops=round(100 * float(np.mean([x["pops"] for x in flicker(f, 3)])), 2), solid_px=round(float(np.mean(w)), 2) if w else None))
+        spans = [(int(s), 200) for s in (np.linspace(0, r.n - 200, 30).astype(int) if r.n > 6000 else range(0, r.n - 24, 200))]; self.jumps, length = [], 0.
+        shown = []
+        for s, f in r.pieces(spans):                                                                                    # the whole run, or 30 pieces of a long one
+            e = exposure(f); length += r.minute(s + len(f) - 1) - r.minute(s); hit = [(int(i), float(e[i])) for i in np.where(np.abs(e) > JUMP)[0]]; self.jumps += [(s + i, round(x, 1)) for i, x in hit]
+            shown += [(x, [label(f[i], f"minute {r.minute(s + i):.2f}, frame {s + i}"), label(f[i + 1], f"next frame: {x:+.0f} levels")]) for i, x in sorted(hit, key=lambda q: -abs(q[1]))[:2]]
+        rate = len(self.jumps) / max(length, 1e-6); flash = sheet(self.pics / "brightness_jumps.jpg", [q for _, q in sorted(shown, key=lambda q: -abs(q[0]))[:8]])
+        self.contrast = round(float(np.median([cv2.cvtColor(x, cv2.COLOR_RGB2GRAY).std() for x in self.shot[0].values()])), 1)
+        look = sorted(i for i in range(0, r.n, max(24, r.n // 60)) if i in self.shot[0]); self.torn = dict(zip(look, self.broken([self.shot[0][i] for i in look]))); ugly = sorted((i for i in look if self.torn[i][0] > TORN), key=lambda i: -self.torn[i][0])
+        torn = sheet(self.pics / "most_broken.jpg", [[label(paint(self.shot[0][i], self.torn[i][1], 480), f"minute {r.minute(i):.1f}: {self.torn[i][0]:.0f}% broken") for i in ugly[j:j + 4]] for j in range(0, min(16, len(ugly)), 4)])
         worst = sorted(rows, key=lambda x: -(x["pops"] + (x["solid_px"] or 0)))[:6]; pic = sheet(self.pics / "least_steady.jpg", [[label(got[x["frame"] + d], f"minute {x['minute']}, +{d} frames: pops {x['pops']}%, wobble {x['solid_px']} px") for d in (0, 12, 24)] for x in worst]); bad = [x for x in rows if x["pops"] > 3 or (x["solid_px"] or 0) > 3]
-        self.steps = rows; self.say("C3", "fail" if bad else "not tested", f"{len(bad)} of {len(rows)} one-second pieces melt or pop (over 3% popping, or surfaces over 3 px off a solid world). " + ("Broken-looking pictures that hold still are not caught here: look at the sheets" if minutes >= 30 else f"Only {minutes:.0f} of 30 minutes recorded"), [pic, self.timeline])
+        self.steps = rows; self.say("C3", "fail" if bad or ugly or rate > JUMPS else "not tested", f"The whole picture jumps in brightness {rate:.0f} times a minute (limit {JUMPS:.0f}); {len(ugly)} of {len(look)} pictures are over {TORN}% broken; {len(bad)} of {len(rows)} one-second pieces melt or pop (over 3% popping, or surfaces over 3 px off a solid world). " + ("Half an hour was recorded, so this passes once someone has looked at the sheets" if minutes >= 30 else f"Only {minutes:.0f} of 30 minutes recorded"), [pic, torn, flash, self.timeline])
 
     def judge(self):
         r = self.runs[0]; minutes = r.minute(r.n - 1); gaps = np.diff(r.when); self.timeline = sheet(self.pics / "timeline.jpg", [[label(self.shot[0][i], f"minute {r.minute(i):.1f}", 320) for i in t[j:j + 6]] for t in [sorted(i for i in range(0, r.n, max(24, r.n // 60)) if i in self.shot[0])] for j in range(0, len(t), 6)])
@@ -222,7 +254,7 @@ class Judge:
         self.say("E1", "fail" if crowd and "avenue(" in code else "not tested", "people follow paths typed in by hand (live/actors.py avenue)" if crowd and "avenue(" in code else "needs a read of the code: nothing visible may be placed by hand")
         hole = float(gaps.max()) if len(gaps) else 0.; crash = (r.info.get("code") or 0) != 0; self.say("K2", "fail" if crash or not r.finished or hole > 1 else "pass" if minutes >= 60 else "not tested", f"{minutes:.1f} of 60 minutes without a stop, longest pause {hole:.2f} s, {r.n / max(1e-6, 60 * minutes):.1f} frames/s" + (f"; the game ended early ({r.info.get('end')}, code {r.info.get('code')})" if crash or not r.finished else ""), [self.timeline])
         six = {"start", "shop", "block_rooms", "doors"} <= {e["leg"].split(":")[0] for e in r.of("leg")} and len(self.runs) > 1 and all(q.finished for q in self.runs) and not self.missing; self.say("M1", "pass" if six and all(q.info.get("offline") for q in self.runs) else "not tested", "the game had no network at all" + ("" if six else ", but the full walk test was not completed"))
-        self.say("E2", "not tested", "run this again with the second district"); self.say("C4", "not tested", "needs a reviewer"); self.say("R1", "not tested", "needs ten people"); self.say("R2", "not tested", "needs minute 1 and minute 60 in the same vote"); self.say("R3", "not tested", "needs a look at the video" if crowd else "nobody was on the street in this run", [self.timeline]); self.say("K1", "not tested", "needs a first-time player: this walk was scripted")
+        self.say("E2", "not tested", "run this again with the second district"); self.say("C4", "not tested", "needs a reviewer"); self.say("R1", "not tested", f"needs ten people. Early warning: contrast {self.contrast:.0f}, real clips {REAL_CONTRAST[0]} to {REAL_CONTRAST[1]}" + (", so the picture looks washed out" if self.contrast < REAL_CONTRAST[0] else "")); self.say("R2", "not tested", "needs minute 1 and minute 60 in the same vote"); self.say("R3", "not tested", "needs a look at the video" if crowd else "nobody was on the street in this run", [self.timeline]); self.say("K1", "not tested", "needs a first-time player: this walk was scripted")
         return self.write(minutes)
 
     def write(self, minutes):
@@ -230,7 +262,7 @@ class Judge:
         lines = [f"# Walk test: {self.out.name}", "", f"**{n['pass']} pass, {n['fail']} fail, {n['not tested']} not tested**, of 17. {minutes:.1f} minutes played, {r.n} frames. Plan: `{r.info.get('plan')}`. Options: `{' '.join(r.info.get('options', []))}`.", "", "A pass here is a pass by the numbers. It is not confirmed until someone has looked at the pictures.", "", "| ID | Requirement | Verdict | Why | Pictures |", "| --- | --- | --- | --- | --- |"]
         lines += [f"| {k} | {NAMES[k]} | **{v}** | {why} | {' '.join(f'[{Path(p).stem}]({rel(p)})' for p in pics)} |" for k, (v, why, pics) in self.v.items()]; stuck = [e for q in self.runs for e in q.of("blocked", "no_door", "not_reached")]
         lines += ["", "## Where the player got stuck", ""] + ([f"- minute {self.runs[0].minute(e['frame']):.1f}, at {e['pos']}: {e['what']} {e.get('name') or e.get('into') or e.get('place') or ''} {'%.1f m short' % e['short_by_m'] if 'short_by_m' in e else ''}" for e in stuck[:40]] or ["Nowhere."])
-        (self.out / "report.md").write_text("\n".join(lines) + "\n"); (self.out / "report.json").write_text(json.dumps(dict(verdicts={k: dict(verdict=v, why=w, pictures=[rel(p) for p in ps]) for k, (v, w, ps) in self.v.items()}, minutes=round(minutes, 2), frames=r.n, limits=SAME, elsewhere=self.elsewhere, views=self.rows, things=self.listed, found=self.found, steady=self.steps, stuck=stuck), indent=1, default=float)); print("\n".join(lines)); print(self.out / "report.md"); return self.v
+        (self.out / "report.md").write_text("\n".join(lines) + "\n"); (self.out / "report.json").write_text(json.dumps(dict(verdicts={k: dict(verdict=v, why=w, pictures=[rel(p) for p in ps]) for k, (v, w, ps) in self.v.items()}, minutes=round(minutes, 2), frames=r.n, limits=SAME, elsewhere=self.elsewhere, broken={str(i): round(v[0], 1) for i, v in self.torn.items()}, views=self.rows, things=self.listed, found=self.found, steady=self.steps, brightness_jumps=self.jumps, contrast=self.contrast, stuck=stuck), indent=1, default=float)); print("\n".join(lines)); print(self.out / "report.md"); return self.v
 
 
 def main(args):

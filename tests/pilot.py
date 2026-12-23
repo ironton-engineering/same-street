@@ -241,7 +241,7 @@ class Pilot:
 def attach(out, plan):
     """Stand in for the window, the keyboard and the mouse of live/play.py."""
     os.environ["SDL_VIDEODRIVER"] = "dummy"
-    import pygame
+    sys.path[:0] = [str(ROOT), str(ROOT / "live/vendor")]; import pygame
     rec, box = Recorder(out), {}; mode, flip = pygame.display.set_mode, pygame.display.flip; get = lambda fr, k: fr.f_locals.get(k, fr.f_globals.get(k))
     def set_mode(*a, **k):
         fr = sys._getframe(1); me = get(fr, "me"); f = out / "places_before.json"; known = json.loads(f.read_text()) if f.exists() else {}

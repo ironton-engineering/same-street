@@ -39,6 +39,7 @@ def run(out, back=0, wall=9., leaves=(), door_moves=True, pause=0., finished=Tru
     r.close(); f = d / "frames.f64"; a = np.fromfile(f).reshape(-1, 18); a[:, 16] = np.arange(len(a)) / 24; a[len(a) // 2:, 16] += pause; a.tofile(f)
     (d / "K.json").write_text(json.dumps(K)); (d / "events.jsonl").write_text("\n".join(map(json.dumps, ev))); (d / "process.json").write_text(json.dumps(dict(code=0 if finished else 1, end="test", plan="test", options=[], offline=True)))
     Judge.detector = staticmethod(lambda p, names: [dict(box_xyxy=[200 + 400 * k, 150 + 90 * k, 340 + 400 * k, 300 + 90 * k], score=.5 - .1 * k, label="shop sign" if "poster" in names else "bench") for k in range(3)] if "poster" in names or "bench" in names else [])        # the real detector is tried in eval/objects.py
+    Judge.broken = staticmethod(lambda pics: [(0., np.zeros((44, 80), bool))] * len(pics))                                # likewise eval/broken.py
     Judge.depth = staticmethod(lambda p, fov: np.full(p.shape[:2], 2.4 if wall == 9. else wall)); return {k: v[0] for k, v in Judge(out).judge().items()}
 
 

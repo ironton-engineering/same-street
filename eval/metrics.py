@@ -223,6 +223,17 @@ def flicker(frames, step=1):
     return rows
 
 
+def exposure(frames):
+    """Per neighbouring pair: how many grey levels (of 255) the same surfaces got brighter or darker, motion undone. A camera adapts over many frames; a game that redraws jumps in one."""
+    D, out = _dis(), []; S = [gray(cv2.resize(f, (320, 180), interpolation=cv2.INTER_AREA)).astype(np.float32) for f in frames]
+    even = lambda x: np.clip(128 + 45 * (x - cv2.blur(x, (25, 25))) / (np.sqrt(np.maximum(cv2.blur(x * x, (25, 25)) - cv2.blur(x, (25, 25)) ** 2, 0)) + 6), 0, 255).astype(np.uint8)      # so the flow follows shapes, not light
+    N = [even(x) for x in S]
+    for a, b, p, q in zip(S, S[1:], N, N[1:]):
+        fl, bk = D.calc(p, q, None), D.calc(q, p, None); ok = np.linalg.norm(fl + warp(bk, fl), axis=-1) < 1.0; ok[:3] = ok[-3:] = False; ok[:, :3] = ok[:, -3:] = False
+        out.append(float(np.median((warp(b, fl).astype(np.float32) - a)[ok])) if ok.mean() > .15 else np.nan)
+    return np.array(out)
+
+
 # ------------------------------------------------------------------ looks filmed
 def detail(frame, cell=64):
     """log2 of the finest detail over coarser detail in every textured 64 px cell -> 1D array. Compared with real footage in score.py."""
