@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 os.environ["CUDA_VISIBLE_DEVICES"] = ""
-if sys.argv[1] == "paint": os.environ["OMP_NUM_THREADS"] = "1"
+if len(sys.argv) > 1 and sys.argv[1] == "paint": os.environ["OMP_NUM_THREADS"] = "1"
 ROOT = Path(__file__).resolve().parents[1]; sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import cpu_card  # noqa: F401  before the memory is loaded
 import cv2

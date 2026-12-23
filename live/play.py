@@ -20,6 +20,7 @@ W A S D to walk, mouse or arrow keys to look, E to use a door, Esc to save and q
    faint=0 (painted surfaces right in front of the eye and in rooms no longer keep their layout where they are blurred, neural/film.py `Recall.faint`)
    home=N (metres round a painted place in which its painted pictures win over the walked ones on every visit; 1, 0 = never, neural/film.py `Recall.home`)
    detail=1 (what is smaller than a few pixels comes from the painting, where frame and painting show the same, live/detail.py)
+   direct=1 (the painting itself is shown wherever a place is painted; the model's frame only for people, cars, water and wide holes, live/direct.py; goes before detail=1)
    codec=full (the full Wan autoencoder instead of the small one: finer everywhere, people too, but slow, live/codec.py)
    folk=0 (rough shapes instead of painted people)   alive=N (noise level painted people start from)
    record=1 (video and camera of every frame, for eval/)
@@ -38,6 +39,7 @@ from live.actors import ALIVE, Street as Passers
 from live.beyond import Beyond
 from live.car_shop import Shape
 from live.detail import Detail
+from live.direct import Direct
 from live.people_shop import Person
 from live.prof import watch
 from live.gpu import gpu_lock
@@ -158,7 +160,7 @@ class Street:
         self.air = Air(hint.sky, blows=np.degrees(world.player.yaw) + 70, clouds=6 * WIND, leaves=WIND) if WIND else None
         if self.air: self.rec.sky_hold = 0.55
         self.w.cuts = set(G.get("cut", "film,look,pass").split(",")) - {""}; self.rec.spare = "film" in self.w.cuts; self.rec.faint = G.get("faint", "1") == "1"; self.rec.home = float(G.get("home", 1))
-        self.detail = Detail(self.rec, self.air) if G.get("detail", "0") == "1" else None
+        self.detail = Direct(self.rec, self.air) if G.get("direct", "0") == "1" else Detail(self.rec, self.air) if G.get("detail", "0") == "1" else None
         self.w.true = {"1": "all", "0": False}.get(G.get("true", "1"), G.get("true"))
 
     def step(self, poses, ahead, t, where, zone, inside):
@@ -169,7 +171,7 @@ class Street:
             ways = [d for d in self.rec.doors if d.sky and any(d.turned(p) > 0 for p in poses + ahead)]
             over = self.through(over, ways) if ways else None
         if self.detail is None: return self.w.step(poses, ahead=ahead, later=True, zone=zone, over=over, **where)
-        who, draw = {}, over
+        who, draw = {}, over; self.detail.when = when
         def noted(rgb, depth, p): r = draw(rgb, depth, p); who[id(p)] = r[1]; return r
         self.rec.kept = {}; f, info = self.w.step(poses, ahead=ahead, later=True, zone=zone, over=noted if draw else None, **where)
         kept, self.rec.kept = self.rec.kept, None
