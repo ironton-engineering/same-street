@@ -242,7 +242,8 @@ class Block:
         inward = lambda c, n: float(np.dot(c0 - c, -n)) > 0 and not self.on_road(c)
         zone = self.streets[i].zone_id
         fresh = [s["spot"] for s in self.placed if s["zone"] == zone][:1]
-        for spots in (fresh, [s["spot"] for s in self.placed if s["zone"] == zone]):
+        near = [s["spot"] for s in self.placed if s["zone"] == zone and s["name"].endswith("_door")]
+        for spots in (near, fresh, [s["spot"] for s in self.placed if s["zone"] == zone]):
             d = self.find_door(self.spot_frames(lambda f: f.spot in spots), ["glass entrance door", "shop door"], inward)
             if d:
                 return d
@@ -261,7 +262,7 @@ class Block:
             o = self.S.along((*q, EYE), along, self.text(zone), zone=zone, hide=self.in_a_street)
             self.note({**o, "pos": (*q, EYE), "head": along}, zone, f"street{i + 1}_way")
         close = lambda b: self.S.repaint(b, GLASS, door["half_width"] + 0.3, 2.4, 4.5)
-        o = self.S.along((*p, EYE), look, self.text(zone), zone=zone, hide=self.in_a_street, fine=True, fix=close)
+        o = self.S.along((*p, EYE), look, self.text(zone), seeds=range(self.seed, self.seed + 3), zone=zone, hide=self.in_a_street, fine=True, fix=close)
         self.note({**o, "pos": (*p, EYE), "head": look}, zone, f"street{i + 1}_door")
         near = lambda c_, n_: math.dist(c_, c) < 2.5 and float(n_ @ n) > 0.7
         d = self.find_door(self.S.around(o["pano"], o["dist"], (*p, EYE), look, o["spot"]), ["glass entrance door", "shop door"], near)
@@ -371,6 +372,7 @@ class Block:
                 (self.out / f"panos/{s['spot']:02d}_{s['name']}.jpg").unlink(missing_ok=True)
         mem._probe = []                                                     # made anew when first needed
         self.placed = [s for s in self.placed if s["spot"] not in spots]
+        self.doors = [d for d in self.doors if any(s["zone"] == d["target_zone"] for s in self.placed)]
 
     def again(self) -> None:
         """Measure every street picture again and keep the pictures: for when the measuring got better."""

@@ -446,7 +446,7 @@ class Spots:
         best = None
         for s in seeds:
             b = paint_round(im.painter, torch.where(known[..., None], img, 0.5), _erode(known, 2), plain, s)
-            b = redraw(im.painter, b, tidy, start=1.0, seed=s, win=(60, 180))
+            b = redraw(im.painter, b, tidy, start=1.0, seed=s, win=(60, 180), hold=None if photo is None else _erode(known, 20))
             b, moved = (b, 0.0) if photo is not None else self.straight(b, pos, head, tidy, s, 2.0)      # a photo already says where eye level is
             see, bad = self.sight(b, pos, head), self.broken(b)
             hole = 100 * float((see > 12).mean())                                   # looking further than 12 m is not a room (a shop window may be)
