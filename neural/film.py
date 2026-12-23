@@ -6,6 +6,9 @@ from that. Painted stations are only a hint for places nobody has seen yet.
 """
 from __future__ import annotations
 
+import contextlib
+import threading
+
 import numpy as np
 import torch
 
@@ -50,13 +53,19 @@ class Painted(Paged):
 
     def __init__(self, device: str = "cuda", hot: int = 112):
         super().__init__(device, hot)
+        self.lock = threading.RLock()               # a place may be painted while the game is looking at others (live/beyond.py)
 
     def add(self, *a, **k) -> int:
-        i = super().add(*a, **k)
-        if len(self._probe) == i:                   # while it is still on the GPU
-            self._probe.append(self._make_probe(self.frames[i]))
-        self._warm(self.frames[i])
-        return i
+        with self.lock:
+            i = super().add(*a, **k)
+            if len(self._probe) == i:               # while it is still on the GPU
+                self._probe.append(self._make_probe(self.frames[i]))
+            self._warm(self.frames[i])
+            return i
+
+    def render(self, *a, **k) -> dict:
+        with self.lock:
+            return super().render(*a, **k)
 
     def _candidates(self, *a, **k) -> list[int]:
         use = super()._candidates(*a, **k)
@@ -65,10 +74,11 @@ class Painted(Paged):
         return use
 
     def seen_empty(self, pts, slack: float = 0.08, zones=None):
-        for f in self.frames:
-            if (zones is None or f.zone is None or f.zone in zones) and (self._only is None or f.spot == self._only):
-                self._warm(f)
-        return super().seen_empty(pts, slack, zones)
+        with self.lock:
+            for f in self.frames:
+                if (zones is None or f.zone is None or f.zone in zones) and (self._only is None or f.spot == self._only):
+                    self._warm(f)
+            return super().seen_empty(pts, slack, zones)
 
 
 class Film(Paged):
@@ -419,9 +429,10 @@ class Recall:
         old = [f for f in self.film._ready.values() if (zones is None or f.zone is None or f.zone in zones) and far(f) > 1.0]
         air = torch.zeros_like(solid)
         for mem, frames in ((self.hint, sorted(fits, key=far)[:24]), (self.film, sorted(old, key=far)[:8])):
-            every, mem.frames = mem.frames, frames
-            air |= mem.seen_empty(pts, slack=0.25)
-            mem.frames = every
+            with getattr(mem, "lock", None) or contextlib.nullcontext():
+                every, mem.frames = mem.frames, frames
+                air |= mem.seen_empty(pts, slack=0.25)
+                mem.frames = every
         return {**out, "empty": float((air & solid & ~backed).float().mean())}
 
     @staticmethod
