@@ -208,6 +208,7 @@ class Door:
         """d: one entry of EmergentWorld.doorways(). turn: id(pose) -> how far the leaf has turned, 0 shut to 1 open, while it moves."""
         self.key, self.open, self.inside, self.zones, self.sky, self.turn = d["key"], d["open"], d["inside"], list(d["zones"]), d["sky"], turn or {}
         a, b, _, top = (t(c) for c in d["leaf"])
+        self.glass = bool(d.get("glass"))
         self.p, self.w, self.h = a, float((b - a)[:2].norm()), float(top[2] - a[2])
         self.own = {False: torch.stack([t(c) for c in d["leaf"]]), True: torch.stack([t(c) for c in d["inner"]]) if d.get("inner") else None}     # as painted from outside and from inside
         self.u = torch.cat([(b - a)[:2] / self.w, a.new_zeros(1)])
@@ -247,6 +248,12 @@ class Door:
         two = on2 & (~on | (z2 < z))
         return torch.where(two, z2, z), torch.where(two, 1 - s2 / 2, s / 2), torch.where(two, v2, v), on | on2, torch.where(two, f2, f)
 
+    def pane(self, s, v, edge: float = 0.11):
+        """Which part of the leaf is glass: all but a hand's width along its edges. s, v as `leaf` gives them."""
+        x = (s if self.w <= self.WIDE * self.h else (s * 2) % 1) * (self.w if self.w <= self.WIDE * self.h else self.w / 2)
+        w = self.w if self.w <= self.WIDE * self.h else self.w / 2
+        return (x > edge) & (x < w - edge) & (v * self.h > 1.5 * edge) & (v * self.h < self.h - edge)
+
     def turned(self, pose) -> float:
         return self.turn.get(id(pose), 1.0 if self.open else 0.0)
 
@@ -254,14 +261,15 @@ class Door:
 class Recall:
     """hint: painted stations (Memory). film: what the player has seen. doors: those of the place the player is in, set by the game."""
 
+    faint = False       # True: a painted surface near the eye, or in a room, keeps its layout even where it is too blurred to be held to, and an open glass door is seen through
+    spare = False       # True: where the painted pictures show a new place whole, the walked ones aren't looked at
+
     def __init__(self, hint: Memory, lifter, K, eye: float = 1.65, every: float = 0.3, nearest: int = 3):
         self.hint, self.lifter, self.K = hint, lifter, hint._t(K)
         self.film = Film(hint.device, nearest)
         self.eye, self.every, self.refused = eye, every, 0
         self.doors, self._leaves, self._rounds = [], {}, {}
         self.sure = 0.35            # how sharply a painted picture must show something to be held to it
-        self.faint = False          # True: a painted surface right in front of the eye, or in a room, keeps its layout even where it is too blurred to be held to
-        self.spare = False          # True: where the painted pictures show a new place whole, the walked ones aren't looked at
         self.sky_hold = 0.0         # how firmly a new place keeps to the shared sky: 0 lets the model make up its own clouds
         self.fov = float(2 * torch.rad2deg(torch.atan(self.K[0, 2] / self.K[0, 0])))
 
@@ -447,6 +455,9 @@ class Recall:
                     pic, fine = self._picture(d, q)
                     look = torch.nn.functional.grid_sample(pic.permute(2, 0, 1)[None], at, mode="bilinear", padding_mode="border", align_corners=False)[0].permute(1, 2, 0)
                     col, sharp = torch.where((face == q)[..., None], look, col), torch.where(face == q, (fine * z / self.K[0, 0]).clamp(0, 1), sharp)
+                if self.faint and d.glass and turned > 0:               # an open glass door hides nothing. Drawn as a dark board half a metre away, it became a yard
+                    pane = on & d.pane(s, v) & b["known"]
+                    b, on = {**b, "rgb": torch.where(pane[..., None], 0.8 * b["rgb"] + 0.2 * col, b["rgb"])}, on & ~pane
                 b = mix(on, {**b, "rgb": col, "depth": z, "known": on, "sharp": sharp}, b)
         return b
 
@@ -507,8 +518,9 @@ class Recall:
         return torch.where(self._close(b, allow_sky) & (x < FAINT), FAINT, x) if self.faint else x
 
     @staticmethod
-    def _close(b, allow_sky, near: float = 2.0) -> torch.Tensor:
-        """Painted, but perhaps blurred only because the eye is so close to it. Drawn from noise, a shut door seen from 60 cm became a street."""
+    def _close(b, allow_sky, near: float = 8.0) -> torch.Tensor:
+        """Painted, but perhaps blurred only because the eye is so close to it. Drawn from noise, a shut door seen from 60 cm became a street.
+        The pavement in front of the feet comes into view 4 m ahead, so 8 m."""
         return b["known"] & torch.isfinite(b["depth"]) & ((b["depth"] < near) | (not allow_sky))
 
     def _sure(self, b) -> torch.Tensor:

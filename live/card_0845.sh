@@ -1,6 +1,6 @@
 #!/bin/bash
 # The card's queue for after test run 1, starts without an agent:   systemd-run --user --collect --same-dir --unit=card0845 live/card_0845.sh
-# Waits for unit testrun1, then: World's painting (neural/card_0845.sh), painted people and savings on a fresh copy of block6 (else on block4_live), row 13. At most 45 minutes.
+# Waits for unit testrun1, then: World's painting (neural/card_0845.sh), painted people and savings on a fresh copy of block6 (else on block4_live), row 13. At most 50 minutes.
 # Stops before a step if sprint/HOLD exists, sprint/GPU_READY is gone, or the kernel reports an Xid. One line per step in live/out/card_0845.txt, logs beside it in live/out/card_0845/.
 # Never writes to block5, block5_live, calder4 or calder4_live.   REHEARSE=1: says what it would run.   AFTER=<unit>: waits for another one
 cd "$(dirname "$(readlink -f "$0")")/.." || exit 1
@@ -35,7 +35,7 @@ say "${AFTER:-testrun1} has ended"; free
 
 painted=no
 if [ -f neural/card_0845.sh ]; then
-    if step paint 720 bash neural/card_0845.sh; then say "a. World's painting: done in $took s"; painted=yes; else say "a. World's painting: FAILED (code $code after $took s), log $L/paint.log"; fi
+    if step paint 1000 bash neural/card_0845.sh; then say "a. World's painting: done in $took s"; painted=yes; else say "a. World's painting: FAILED (code $code after $took s), log $L/paint.log"; fi
 else say "a. World's painting: skipped, neural/card_0845.sh does not exist"; fi
 
 street=$S/block4_live

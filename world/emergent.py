@@ -196,7 +196,7 @@ class EmergentWorld:
             beyond = a.source_room if inside else a.target_room
             n = np.asarray(a.normal[:2], dtype=float)
             out.append(dict(key=a.state_key, leaf=a.leaf, inner=a.inner, into=(-n / max(np.hypot(*n), 1e-6)).tolist(), open=a.state == "open", inside=inside,
-                            zones=[beyond] if beyond is not None else [z.zone_id for z in self.router.anchors if z.kind == "street"], sky=beyond is None))
+                            zones=[beyond] if beyond is not None else [z.zone_id for z in self.router.anchors if z.kind == "street"], sky=beyond is None, glass="glass" in (a.label or "")))
         return out
 
     def add_doors(self, found: list[dict[str, Any]]) -> None:

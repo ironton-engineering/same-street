@@ -62,6 +62,13 @@ rec.spare, rec.painted = False, lambda *a, **k: {k: v.clone() for k, v in walls.
 rec._film.recall = lambda *a: dict(rgb=torch.full((H, W, 3), .9), depth=torch.full((H, W), 8.0), known=torch.ones(H, W, dtype=torch.bool), sharp=torch.ones(H, W))
 a = rec.guide(np.eye(4), hold=True); assert float(a["hold"].max()) == 0 and float(a["rgb"].mean()) > .85, "this was the fault: a made-up street in front of the painted door"
 rec.faint = True; b = rec.guide(np.eye(4), hold=True); assert abs(float(b["hold"].mean()) - .3) < 1e-3 and abs(float(b["rgb"].mean()) - .4) < 1e-3 and float(b["depth"].max()) < .7
-walls["depth"] += 5; c = rec.guide(np.eye(4), hold=True); assert float(c["hold"].max()) == 0, "blurred and far away stays free"
+walls["depth"] += 9; c = rec.guide(np.eye(4), hold=True); assert float(c["hold"].max()) == 0, "blurred and far away stays free"
 assert float(rec.guide(np.eye(4), hold=True, allow_sky=False)["hold"].min()) > .29, "in a room everything painted keeps its layout"
-print("cuts ok, the shut door stays a door")
+
+# An open glass door is seen through, but for its edges.
+from neural.film import Door
+leaf = [[0, 0, 0], [0, 1.0, 0], [0, 1.0, 2.2], [0, 0, 2.2]]
+for glass in (True, False):
+    d = Door(dict(key="d", open=True, inside=True, zones=[1], sky=True, leaf=leaf, inner=None, into=[1, 0], glass=glass), hint._t)
+    s, v = torch.tensor([.5, .02, .5, .5]), torch.tensor([.5, .5, .01, .99]); assert d.glass == glass and d.pane(s, v).tolist() == [True, False, False, False]
+print("cuts ok, the shut door stays a door, the glass one is seen through")
