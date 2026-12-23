@@ -61,6 +61,7 @@ class Night:
     def walk(self, part, plan, minutes, street, more=()):
         """Play, then quit and load the save in a new process."""
         d = self.out / part; first, second = SHORT.get(plan, PLANS["full" if plan == "walk" else plan]) if self.short else PLANS["full" if plan == "walk" else plan]; options = [f"street={street}", f"save={d / 'save'}", *more, *self.options]
+        if not any((street / "cars").glob("*.npz")): options = [o for o in options if not o.startswith("cars=")] + ["cars=0"]       # no car has been painted for this street, and the game's stand-in was modelled by hand (E1)
         ok = self.process(part, d / "play", first, options + ["new=1"], minutes)
         if second and (d / "save/emergent_state.json").exists() and (d / "play/places.json").exists():
             (d / "reload").mkdir(parents=True, exist_ok=True); shutil.copy(d / "play/places.json", d / "reload/places_before.json"); self.process(f"{part}, reload", d / "reload", second, options, 20)
