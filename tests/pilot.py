@@ -28,7 +28,43 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 STEP = 8 / 24 * 1.4                 # metres walked in one chunk of 8 frames with the key held down
 ROOMS = ("hardware_shop", "restroom", "cafe", "laundry")      # the shop, the room behind it, and two more: the order in which every district lists them
+CORE = ("hardware_shop", "restroom")
+AT = (("cafe", "west"), ("laundry", "north"))                 # the place on the ring from which each of the other two rooms is visited
 wrap = lambda d: (d + 180) % 360 - 180
+
+
+def near_things(street):
+    """What the painted pictures show at the height of a body, in the rooms and near the doors -> x, y, room (0 on the street). From their depth and not from
+    the game's own walls: a wall that is in the picture and that the game has forgotten is walked at too."""
+    street = Path(street)
+    if not (street / "doors.json").exists(): return None
+    doors = json.loads((street / "doors.json").read_text()); rooms = {int(d["target_zone"]) for d in doors}; at, got = np.array([d["center"][:2] for d in doors], float).reshape(-1, 2), []
+    for f in sorted((street / "mem").glob("kf_*.npz")):
+        d = np.load(f); c = d["c2w"].astype(float)
+        if not len(at) or np.linalg.norm(at - c[:2, 3], axis=1).min() > 9: continue
+        zone, K, z = int(json.loads(str(d["meta"])).get("zone") or 0), d["K"], d["depth"][::8, ::8].astype(float); v, u = np.mgrid[0:z.shape[0], 0:z.shape[1]] * 8; z[~np.isfinite(z)] = 0; ok = (z > .1) & (z < 9)
+        p = np.stack([(u - K[0, 2]) / K[0, 0] * z, (v - K[1, 2]) / K[1, 1] * z, z], -1)[ok] @ c[:3, :3].T + c[:3, 3]; p = p[(p[:, 2] > .45) & (p[:, 2] < 1.6)]
+        q, n = np.unique(np.round(p[:, :2] / .05).astype(int), axis=0, return_counts=True); q = q[n >= 2]; got.append(np.c_[q * .05, np.full(len(q), zone if zone in rooms else 0)])
+    return np.unique(np.concatenate(got), axis=0) if got else None
+
+
+DRAWN = dict(watched=False, hand_car=0, hand_person=0, painted_car=0, painted_person=0)
+
+
+def watch_drawing():
+    """E1: count what the game draws on the street. The shapes written by hand in live/actors.py (car: _car, person: _capsule) count when they are read for a picture, the painted ones when they are asked for their picture."""
+    try:
+        from live import actors, car_shop, people_shop
+        def count(cls, name, what):
+            def get(self): DRAWN[what] += 1; return self.__dict__["_" + name]
+            setattr(cls, name, property(get, lambda self, v: self.__dict__.__setitem__("_" + name, v)))
+        def wrap_seen(cls, what):
+            seen = cls.seen
+            def counted(self, *a, **k): DRAWN[what] += 1; return seen(self, *a, **k)
+            cls.seen = counted
+        src = (ROOT / "live/actors.py").read_text(); assert "self.car = " in src and "self.nrm, self.end, self.tri" in src and src.count("self.end[") == 1, "live/actors.py has changed"
+        count(actors.Actors, "car", "hand_car"); count(actors.Actors, "end", "hand_person"); wrap_seen(car_shop.Shape, "painted_car"); wrap_seen(people_shop.Person, "painted_person"); DRAWN["watched"] = True
+    except Exception as e: print("cannot watch what is drawn:", repr(e), flush=True)
 
 
 def no_network():
@@ -71,6 +107,7 @@ class Pilot:
         self.places = dict(known or {}); rooms = iter(ROOMS)
         self.slug = {a.zone_id: next(rooms, a.slug) if a.kind == "interior" else a.slug for a in self.w.router.anchors}; self.zone = {n: z for z, n in self.slug.items()}        # the same names in every district
         self.left, self.plan, self.done, self.t0 = {}, self._run(plan), False, time.time(); q = [p[:2] for p in self.w.router.street_graph.waypoints_around_block()[1:-1]]; self.lines = [(min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1])) for a, b in zip(q, q[1:] + q[:1])]; self.trail, self.gaps, self.street = [], set(), dict(pos=list(self.p.pos), yaw=self.p.yaw, room_id=self.p.room_id) if self.p.room_id is None else None
+        self.things, self.out_since, self.closest = None, None, 1e9
 
     # what the player knows
     def xy(self): return np.array(self.p.pos[:2], float)
@@ -162,10 +199,10 @@ class Pilot:
 
     # things to do at a place
     def look_round(self, name, visit):
-        """Eight headings, a third of a second still at each, always the same ones: these frames are compared between visits."""
+        """Eight headings, a third of a second still at each, always the same ones: these frames are compared between visits, together with how the doors stood."""
         base = self.places.setdefault(name, dict(pos=self.xy().tolist(), yaw=round(self.yaw() % 360, 2), room=self.room()))
         for k in range(8):
-            yield from self.turn(base["yaw"] + 45 * k); yield from self.hold(1); self.say("view", place=name, visit=visit, heading=45 * k, last=self.made + 7); yield from self.hold(1)
+            yield from self.turn(base["yaw"] + 45 * k); yield from self.hold(1); self.say("view", place=name, visit=visit, heading=45 * k, last=self.made + 7, doors={a.state_key: a.state for a in self.doors()}); yield from self.hold(1)
         yield from self.turn(base["yaw"])
 
     def back_to(self, name, visit):
@@ -174,14 +211,34 @@ class Pilot:
         else: self.say("not_reached", place=name, visit=visit)
         return ok
 
-    def push(self, name, headings=8, seconds=2.5):
-        """Walk straight at whatever is there, all round. The judge compares how far we got with how far away the picture shows it."""
-        for k in range(headings):
-            home, to = self.xy(), self.places[name]["yaw"] + 360 / headings * k + 11
-            if any(a.state == "open" and (d := float(np.linalg.norm(np.array(a.center[:2]) - home))) < 5 and abs(wrap(math.degrees(math.atan2(a.center[1] - home[1], a.center[0] - home[0])) - to)) < 25 + math.degrees(math.atan2(a.half_extents[0], d)) for a in self.doors()): continue       # an open door is not a wall
-            yield from self.turn(to); yield from self.hold(1); self.say("push", place=name, heading=round(self.yaw() % 360, 1), first=self.made)
-            for _ in range(int(seconds * 3)): yield 1., 0., False
-            self.say("pushed", place=name, walked_m=round(float(np.linalg.norm(self.xy() - home)), 3)); yield from self.go(home, name)
+    def near(self, done, most=6.):
+        """(heading, metres) of the nearest thing in the painted pictures that was not walked at yet. Straight at it: a heading counts only if its neighbours are further away."""
+        if self.things is None: return None
+        here, room = self.xy(), int(self.p.room_id) if self.p.room_id is not None else 0; q = self.things[self.things[:, 2] == room][:, :2] - here; q = q[np.abs(q).max(1) < most]; far = np.full(72, np.inf)
+        for k in range(72):
+            u = np.array([math.cos(math.radians(5 * k)), math.sin(math.radians(5 * k))]); along = q @ u; hit = np.sort(along[(np.abs(q @ np.array([-u[1], u[0]])) < .2) & (along > .3)])
+            if len(hit) >= 6: far[k] = hit[5]
+        ok = []
+        for k in range(72):
+            d = far[k]; to = 5. * k; end = here + d * np.array([math.cos(math.radians(to)), math.sin(math.radians(to))]) if np.isfinite(d) else None
+            if end is None or not .75 < d < most or d > min(far[(k + i) % 72] for i in (-3, -2, -1, 1, 2, 3)) + 1e-6 or any(np.linalg.norm(end - e) < .9 for e in done): continue
+            if any(a.state == "open" and (g := float(np.linalg.norm(np.array(a.center[:2]) - here))) < 5 and abs(wrap(math.degrees(math.atan2(a.center[1] - here[1], a.center[0] - here[0])) - to)) < 25 + math.degrees(math.atan2(a.half_extents[0], g)) for a in self.doors()): continue       # an open door is not a wall
+            ok.append((float(d), to, end))
+        return min(ok, key=lambda x: x[0]) if ok else None
+
+    def push(self, name, n=4):
+        """Walk straight into n things close by, from less than 2 m away. The judge compares how far we got with how far away the picture shows them."""
+        done, base = [], self.xy()
+        for _ in range(n):
+            got = self.near(done)
+            if got is None and np.linalg.norm(self.xy() - base) > .5: yield from self.go(base, name, limit=12, exact=False); got = self.near(done)       # he stands in a corner now: back to where he began
+            if got is None: self.say("nothing_near", place=name); return
+            home = self.xy()
+            d, to, end = got; u = np.array([math.cos(math.radians(to)), math.sin(math.radians(to))])
+            if d > 1.8: yield from self.go(home + (d - 1.3) * u, f"up to something near {name}", limit=12, exact=False, direct=True); d = float((end - self.xy()) @ u)
+            at = self.xy(); done.append(end); yield from self.turn(to); yield from self.hold(1); k = int(np.clip(math.ceil((d + 1.3) / STEP), 3, 9)); self.say("push", place=name, heading=round(self.yaw() % 360, 1), first=self.made, aimed_m=round(d, 2))
+            for _ in range(k): yield 1., 0., False
+            self.say("pushed", place=name, walked_m=round(float(np.linalg.norm(self.xy() - at)), 3), wanted_m=round(k * STEP, 2))                 # and on to the next from where he stands: time is short
 
     def through(self, slug, inward=True, close_after=False):
         """Open a door with E if it is shut, walk through it, and shut it behind us if asked."""
@@ -207,12 +264,12 @@ class Pilot:
             yield from self.go(c - 1.4 * n); yield from self.turn(face + 180); yield 0, 0., True; yield from self.hold(1); self.left[a.state_key] = a.state; self.say("door_used", into=slug, key=a.state_key, state=a.state)
         return ok
 
-    def visit(self, slug, visit, inner=None, push=False):
+    def visit(self, slug, visit, inner=None, push=False, leave=True):
         """In through the door, look round, the inner room as well with its door left open, and out, shutting the front door."""
         if not (yield from self.through(slug)): self.say("not_reached", place=slug, visit=visit); return False
         if slug in self.places: yield from self.back_to(slug, visit)
         else: yield from self.go(self.xy() + 1.2 * np.array([math.cos(self.p.yaw), math.sin(self.p.yaw)]), slug, limit=8); yield from self.look_round(slug, visit)
-        if push: yield from self.push(slug, 4)
+        if push: yield from self.push(slug, 4 if inner else 1)
         if inner:
             for _ in range(15):
                 if self.door(inner): break
@@ -220,9 +277,13 @@ class Pilot:
             if (yield from self.through(inner)):
                 if inner in self.places: yield from self.back_to(inner, visit)
                 else: yield from self.look_round(inner, visit)
-                yield from self.through(inner, inward=False)
+                if push: yield from self.push(inner, 3)
+                if leave and (yield from self.through(inner, inward=False)) and push: yield from self.back_to(slug, visit)         # the shop once more with the door open that he leaves open: that is how he will find it
             else: self.say("not_reached", place=inner, visit=visit)
-        return (yield from self.out_of(slug))
+        if not leave: return True
+        out = yield from self.out_of(slug)
+        if out and push and inner: yield from self.push(f"street at the {slug} door", 3)
+        return out
 
     def out_of(self, slug):
         """Out by the door. If something stands in the way now, back over our own steps and once more. A player who still cannot get out is trapped."""
@@ -274,34 +335,53 @@ class Pilot:
         if not ok: yield from self.put_back("the way home" if self.room() == "street" else self.room())
         return ok
 
+    def watch(self):
+        """Since when has he been out of sight of all that the walk test compares? Off the streets the start is on, out of the shop, and more than 10 m from its door and from the start."""
+        if "start" not in self.places: return
+        gap = np.abs(self.xy() - self.places["start"]["pos"]); shop = self.door("hardware_shop"); near = min([float(np.linalg.norm(gap))] + ([float(np.linalg.norm(self.xy() - np.array(shop.center[:2])))] if shop else []))
+        if self.room() in CORE or near < 10 or self.room() == "street" and gap.min() < 5: self.out_since = None
+        elif self.out_since is None: self.out_since, self.closest = time.time(), near
+        else: self.closest = min(self.closest, near)
+
+    def out_for(self): return (time.time() - self.out_since) / 60 if self.out_since else 0.
+
+    def far(self):
+        """The places of the ring from which the start cannot be seen."""
+        home, pts = np.array(self.places["start"]["pos"]), self.ring(); return [k for k in range(1, 8) if min(abs(pts[k] - home)) > 5] or [int(np.argmax([np.linalg.norm(q - home) for q in pts]))]
+
+    def stay_away(self, minutes, before, visit=None):
+        """Up and down the streets from which the start cannot be seen, until he has been out of sight for that long. before: the visit that comes next."""
+        pts, far = self.ring(), self.far(); turn = far + far[-2:0:-1]; k, there, start = 0, 0, time.time()
+        while self.out_for() < minutes and time.time() - start < 60 * minutes + 600:
+            i = turn[k % len(turn)]; ok = yield from self.go(pts[i], self.RING[i], exact=False); there += ok; k += 1
+            if ok and visit and self.RING[i] in self.places and k > len(turn): yield from self.back_to(self.RING[i], visit)
+            yield from self.hold(1 if ok else 24)
+        self.say("away_over", visit=before, minutes=round(self.out_for(), 2), wanted=minutes, closest_m=round(self.closest, 1) if self.out_since else None, places_reached=int(there))
+
     def away(self, visit, minutes):
         """To the streets from which the start cannot be seen, up and down there until the time is over, and home round the other side."""
-        home = np.array(self.places["start"]["pos"]); pts = self.ring(); far = [k for k in range(1, 8) if min(abs(pts[k] - home)) > 5] or [int(np.argmax([np.linalg.norm(q - home) for q in pts]))]        # not along the same street as the start
+        far = self.far()
         if not (yield from self.travel(far[0], 1)): yield from self.travel(far[-1], -1)
-        turn = far + far[-2:0:-1]; k, there, closest, start = 0, 0, 1e9, time.time()        # the clock starts out of sight
-        while time.time() - start < 60 * minutes:
-            i = turn[k % len(turn)]; ok = yield from self.go(pts[i], self.RING[i], exact=False); there += ok; k += 1
-            if ok and self.RING[i] in self.places and k > len(turn): yield from self.back_to(self.RING[i], visit)
-            if there: closest = min(closest, float(np.linalg.norm(self.xy() - home)))
-            yield from self.hold(1 if ok else 24)
-        self.say("away_over", minutes=round((time.time() - start) / 60, 2), wanted=minutes, closest_m=round(closest, 1) if there else None, places_reached=int(there)); yield from self.home(1)
+        yield from self.stay_away(minutes, f"after{visit[4:]}", visit); yield from self.home(1)
 
-    def around(self, visit, rooms=(), first=False):
+    def around(self, visit, rooms=(), first=False, back=True):
         """Once round the block and back from the other side. Where there is no way on, that is noted, the player is put at the next place, and the lap goes on, so that all of it is seen."""
         pts, names, got, shown = self.ring(), self.RING, [], []
         def arrive(k):
             n = names[k]; got.append(k); self.say("waypoint", name=n, ok=True)
-            if first: yield from self.go(pts[k], n, limit=6); yield from self.look_round(n, visit)
+            if np.linalg.norm(pts[k] - pts[0]) < 1: pass                    # the start itself stands on this corner, and has been looked at
+            elif first: yield from self.go(pts[k], n, limit=6); yield from self.look_round(n, visit)
             elif n in self.places: yield from self.back_to(n, visit)
             for slug, where in rooms:
-                if where == n: yield from self.visit(slug, visit)
+                if where == n: yield from self.visit(slug, visit, push=first)
+            if first and k == self.far()[-1]: yield from self.stay_away(5, "return")          # the lap itself is the walk test's 5 minutes away
         def put(k):                                                         # what cannot be walked to is shown all the same, and the lap goes on from there
             near = sorted((np.array([x, y]) for x in np.arange(-3, 3.1, .5) for y in np.arange(-3, 3.1, .5)), key=np.linalg.norm); spot = next((pts[k] + d for d in near if self.free(*(pts[k] + d), {})), None)
             if spot is None: self.say("not_reached", place=names[k], visit=visit); return
             ahead = pts[(k + 1) % 8] - pts[k]; yield from self.put_back(names[k], spot, math.degrees(math.atan2(ahead[1], ahead[0]))); shown.append(k)
             if first: yield from self.look_round(names[k], visit)
             elif names[k] in self.places: yield from self.back_to(names[k], visit)
-        quiet, k = visit == "on", 1                                         # laps that only pass the time turn round at a closed street
+        quiet, k = visit == "on", 1 if back or np.linalg.norm(pts[1] - pts[0]) > 1 else 2                                         # laps that only pass the time turn round at a closed street
         while k < 8:
             if quiet and k - 1 in self.gaps: break
             if k - 1 not in self.gaps and (yield from self.go(pts[k], names[k], exact=False)): yield from arrive(k)
@@ -311,6 +391,7 @@ class Pilot:
                 if quiet: break
                 yield from put(k)
             k += 1
+        if not back: return len(got) == k - 1
         whole = len(got) == 7; ok = yield from self.home(1 if k == 8 else -1)
         self.say("round_the_block", ok=bool(ok and whole), corners_reached=len(got), of=7, gaps=sorted(self.gaps), put_there=shown); return ok and whole
 
@@ -320,40 +401,49 @@ class Pilot:
             self.say("leg", leg=leg)
             try: yield from self._leg(leg)
             except (KeyError, IndexError, ValueError, TypeError, AttributeError) as e: self.say("pilot_error", leg=leg, error=repr(e))        # our own mistake: note it and go on with the next leg
-            (self.out / "places.json").write_text(json.dumps(dict(places=self.places, left=self.left), indent=1))
+            self.say("drawn", **DRAWN); (self.out / "places.json").write_text(json.dumps(dict(places=self.places, left=self.left), indent=1))
         self.say("finished"); self.done = True
 
     def _leg(self, leg):
         name, *arg = leg.split(":"); visit = arg[0] if arg else "first"
         if name == "start": yield from (self.home() if "start" in self.places else self.hold(0)); yield from self.look_round("start", visit)
-        elif name == "push": yield from self.push("start")
-        elif name == "shop": yield from self.visit("hardware_shop", visit, inner="restroom", push=visit == "first")
-        elif name in ("block", "block_rooms"): yield from self.around(visit, (("cafe", "west"), ("laundry", "north")) if name == "block_rooms" else (), first=visit == "first")
+        elif name in ("shop", "shop_in"): yield from self.visit("hardware_shop", visit, inner="restroom", push=visit == "first", leave=name == "shop")      # shop_in: and stay there, if nothing comes after it
+        elif name in ("block", "block_rooms", "ring_rooms"): yield from self.around(visit, AT if name != "block" else (), first=visit == "first", back=name != "ring_rooms")      # ring_rooms: all of it, without the way home at the end
+        elif name == "rooms":
+            for slug, where in AT:
+                if self.door(slug) is None: self.say("not_reached", place=slug, visit=visit); continue
+                yield from self.travel(self.RING.index(where)); yield from self.visit(slug, visit)
         elif name == "straight": yield from self.go(self.xy() + float(arg[1]) * np.array([math.cos(self.p.yaw), math.sin(self.p.yaw)]), "straight")
         elif name == "doors": yield from self.doors_as_left(visit)
         elif name == "until":                                   # keep going until this minute of play
-            while time.time() - self.t0 < 60 * float(arg[0]): yield from self.around("on"); yield from self.hold(1)
+            left, k = lambda: float(arg[0]) - (time.time() - self.t0) / 60, 0
+            while left() > 0:
+                if left() > 14: yield from self.around("on")                                   # a whole lap takes up to ten minutes
+                else: k += 1; yield from self.go(self.ring()[2 * (k % 2)], "to and fro", exact=False)
+                yield from self.hold(1)
         elif name == "away": yield from self.away(f"away{arg[1]}", float(arg[1]))
         else: raise ValueError(f"unknown leg {leg}")
 
     def ahead(self, original, frames, extra):
         """Called by the game when it wants the next chunk."""
+        self.watch()
         try: f, left, use = next(self.plan)
         except StopIteration: f, left, use = 0, 0., False
-        if not self.done and (self.out / "stop").exists(): self.say("stopped"); self.done = True         # out of time: quit as a player would, so that the world is saved
+        if not self.done and (self.out / "stop").exists(): self.say("drawn", **DRAWN); self.say("stopped"); self.done = True         # out of time: quit as a player would, so that the world is saved
         self.hands = (float(f), 0, 0, 0); self.me.press(self.hands)
         with self.me.lock: self.me.mouse = [-left / self.mouse, 0.]; self.me.use = bool(use)
         self.made += frames; self.trail.append((self.xy(), self.room())); return original(frames, extra)
 
 
-def attach(out, plan):
+def attach(out, plan, street=None):
     """Stand in for the window, the keyboard and the mouse of live/play.py."""
     os.environ["SDL_VIDEODRIVER"] = "dummy"
     sys.path[:0] = [str(ROOT), str(ROOT / "live/vendor")]; import pygame
+    things = near_things(street) if street and "first" in plan else None; watch_drawing()
     rec, box = Recorder(out), {}; mode, flip = pygame.display.set_mode, pygame.display.flip; get = lambda fr, k: fr.f_locals.get(k, fr.f_globals.get(k))
     def set_mode(*a, **k):
         fr = sys._getframe(1); me = get(fr, "me"); f = out / "places_before.json"; known = json.loads(f.read_text()) if f.exists() else {}
-        pilot = box["pilot"] = Pilot(me, out, plan, get(fr, "MOUSE"), known.get("places")); pilot.left = known.get("left", {}); original = me.ahead; me.ahead = lambda frames, extra=0: pilot.ahead(original, frames, extra); box["quit"] = get(fr, "quit_")
+        pilot = box["pilot"] = Pilot(me, out, plan, get(fr, "MOUSE"), known.get("places")); pilot.left = known.get("left", {}); pilot.things = things; original = me.ahead; me.ahead = lambda frames, extra=0: pilot.ahead(original, frames, extra); box["quit"] = get(fr, "quit_")
         (out / "K.json").write_text(json.dumps(np.asarray(get(fr, "hint").frames[0].K.cpu().numpy(), float).tolist())); return mode(*a, **k)
     def flipped():
         fr = sys._getframe(1); rec.add(get(fr, "f"), get(fr, "pose"), get(fr, "old")); flip()
@@ -366,6 +456,6 @@ def attach(out, plan):
 
 if __name__ == "__main__":
     out, plan = Path(sys.argv[1]).resolve(), sys.argv[2]; out.mkdir(parents=True, exist_ok=True); no_network(); os.environ["HF_HUB_OFFLINE"] = "1"
-    rec = attach(out, plan); sys.argv = [str(ROOT / "live/play.py"), *sys.argv[3:]]; sys.path.insert(0, str(ROOT))
+    rec = attach(out, plan, next((ROOT / a[7:] for a in sys.argv[3:] if a.startswith("street=")), None)); sys.argv = [str(ROOT / "live/play.py"), *sys.argv[3:]]; sys.path.insert(0, str(ROOT))
     try: runpy.run_path(sys.argv[0], run_name="__main__")
     finally: rec.close()

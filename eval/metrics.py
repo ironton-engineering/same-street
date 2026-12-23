@@ -23,7 +23,7 @@ import torch.nn.functional as F
 
 HERE = Path(__file__).resolve().parent
 DEV = "cuda" if os.environ.get("EVAL_DEVICE", "cuda") == "cuda" and torch.cuda.is_available() else "cpu"
-cv2.setNumThreads(4); torch.set_num_threads(4)           # leave the rest of the machine alone
+cv2.setNumThreads(4); torch.set_num_threads(int(os.environ.get('EVAL_THREADS', 4)))           # leave the rest of the machine alone
 
 
 @contextlib.contextmanager

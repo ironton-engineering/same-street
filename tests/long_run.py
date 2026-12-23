@@ -1,14 +1,15 @@
 """Test run 1 and 2: everything SPRINT.md section 5 asks of parts B, C and D, one after the other, with nobody watching. Started by sprint/test_run.sh.
 
   walk     the full walk test and on to minute 61, in one process, then quit, load the save in a new process and compare (B, C)
-  again    only if the walk broke off: the walk test once more, in full if there is time, else with 5 minutes away
-  second   the second district: layout, things, doors and walls (D)
+  again    only if the walk broke off: the walk test once more, in full if there is time, else without the 30 minutes away
+  second   the second district: layout, things, doors and walls (D). With end=HH:MM it gets what time is left, and is the only part that is ever cut short
   vote     the 10 second clips and the page for the ten people
   judge    a report for each walk
   report   report.md: all 17 requirements over all parts. The worst verdict of any part counts.
 
-A part that crashes keeps its film and its events, counts as a fail, and the next part starts. After an error of the card (Xid) nothing uses
-the card any more and the reports are made on the processor. Each part leaves a line in status.txt.
+The clips and the reports are made on the processor: those of the walk while the next part plays. With end=HH:MM a report that is not ready at that
+time is given up, and report.md says so. A part that crashes keeps its film and its events, counts as a fail, and the next part starts. After an
+error of the card (Xid) nothing uses the card any more. Each part leaves a line in status.txt.
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -25,13 +27,16 @@ HERE = Path(__file__).resolve().parent; sys.path.insert(0, str(HERE))
 from walk_game import NAMES, PLANS, ROOT, play, xids  # noqa: E402
 
 RANK = {"not tested": 0, "pass": 1, "fail": 2}
-SHORT = {"walk": ("start,shop:first,block:first,start:return,shop:return,doors:return,away:out:.5,start:after5,shop:after5,doors:after5,until:8", PLANS["full"][1])}        # rehearse=1
+SHORT = {"walk": ("start,shop:first,start:return,shop:return,rooms:return,doors:return,away:out:.5,start:after.5,until:5", "start:reload,shop:reload,doors:reload")}        # rehearse=1
 
 
 class Night:
     def __init__(self, out, street, root, options):
-        self.out, self.root = Path(out), Path(root); self.t0, self.xid = time.time(), xids(); g = dict(o.split("=", 1) for o in options); self.hours, self.short, self.other, self.game = float(g.pop("hours", 2.25)), g.pop("rehearse", "0") == "1", g.pop("second", None), Path(g.pop("game", ROOT / "tests/pilot.py"))
-        self.options, self.ended, self.reports = [f"{k}={v}" for k, v in g.items()], [], {}; self.street = self.keep(Path(street), "street")
+        self.out, self.root = Path(out), Path(root); self.t0, self.xid = time.time(), xids(); g = dict(o.split("=", 1) for o in options); end = g.pop("end", None); self.hours, self.short, self.other, self.game = float(g.pop("hours", 2.25)), g.pop("rehearse", "0") == "1", g.pop("second", None), Path(g.pop("game", ROOT / "tests/pilot.py"))
+        self.options, self.ended, self.reports = [f"{k}={v}" for k, v in g.items()], [], {}; self.jobs, self.end = {}, None; self.street = self.keep(Path(street), "street")
+
+        if end:
+            now = time.localtime(self.t0); self.end = time.mktime((*now[:3], *map(int, end.split(":")), 0, 0, 0, -1)); self.end += 86400 * (self.end < self.t0); self.hours = (self.end - self.t0) / 3600
 
     def say(self, part, words):
         line = f"{time.strftime('%H:%M:%S')}  {part}: {words}"; print(line, flush=True); f = (self.out / "status.txt").open("a"); f.write(line + "\n"); f.close()
@@ -61,10 +66,11 @@ class Night:
     def walk(self, part, plan, minutes, street, more=()):
         """Play, then quit and load the save in a new process."""
         d = self.out / part; first, second = SHORT.get(plan, PLANS["full" if plan == "walk" else plan]) if self.short else PLANS["full" if plan == "walk" else plan]; options = [f"street={street}", f"save={d / 'save'}", *more, *self.options]
-        if not any((street / "cars").glob("*.npz")): options = [o for o in options if not o.startswith("cars=")] + ["cars=0"]       # no car has been painted for this street, and the game's stand-in was modelled by hand (E1)
+        for who in ("cars", "people"):
+            if not any((street / who).glob("*.npz")): options = [o for o in options if not o.startswith(f"{who}=")] + [f"{who}=0"]; self.say(part, f"no {who} on the street: none has been painted for it, and the game's stand-in was written by hand (E1)")
         ok = self.process(part, d / "play", first, options + ["new=1"], minutes)
         if second and (d / "save/emergent_state.json").exists() and (d / "play/places.json").exists():
-            (d / "reload").mkdir(parents=True, exist_ok=True); shutil.copy(d / "play/places.json", d / "reload/places_before.json"); self.process(f"{part}, reload", d / "reload", second, options, 20)
+            (d / "reload").mkdir(parents=True, exist_ok=True); shutil.copy(d / "play/places.json", d / "reload/places_before.json"); self.start(f"judge {part}", d) if self.end else None; self.process(f"{part}, reload", d / "reload", second, options, 20)
         elif second: self.note(f"{part}, reload", "not run", "the game left no save")
         return ok
 
@@ -73,32 +79,62 @@ class Night:
         spec = lambda d: (d / "spec.txt").read_text().strip() if (d / "spec.txt").exists() else next((s.name for s in (ROOT / "specs").iterdir() if d.name.startswith(s.name.split("_")[0])), "coral_mile"); mine = spec(Path((self.street / "from.txt").read_text()))
         found = [Path(self.other).resolve()] if self.other else sorted((d for d in (self.root / "live/out/streets").iterdir() if any((d / "mem").glob("kf_*.npz")) and (d / "doors.json").exists() and spec(d) != mine), key=lambda d: (d / "doors.json").stat().st_mtime)
         if not found: return self.note("second", "not run", "no second district has been painted")
-        return self.walk("second", "second", 20, self.keep(found[-1], "street2"), (f"spec={spec(found[-1])}",))
+        minutes = min(20., self.left() - 3) if self.end else 20.                    # 3: its report, on the card
+        if minutes < 5: return self.note("second", "not run", f"no time left for it: {self.left():.0f} minutes to the end")
+        return self.walk("second", "second", minutes, self.keep(found[-1], "street2"), (f"spec={spec(found[-1])}",))
 
     def tool(self, part, args, minutes):
         """A helper in its own process: if it dies, only its own part is lost."""
-        env = dict(os.environ, HF_HUB_OFFLINE="1", **(dict(EVAL_DEVICE="cpu") if self.card() else {})); log = self.out / f"{part.replace(' ', '_')}.log"
+        env = dict(os.environ, HF_HUB_OFFLINE="1", **(dict(EVAL_DEVICE="cpu") if self.end or self.card() else {})); log = self.out / f"{part.replace(' ', '_')}.log"
         try: code = subprocess.run([sys.executable, *args], cwd=ROOT, env=env, stdout=log.open("w"), stderr=subprocess.STDOUT, timeout=60 * minutes).returncode
         except subprocess.TimeoutExpired: code = f"stopped after {minutes} minutes"
         self.say(part, "done" if code == 0 else f"FAILED ({code}), read {log.name}"); return code == 0
 
+    def nobody_waits(self):
+        """Is the card's lock free this moment?"""
+        import fcntl
+        with open(ROOT / ".gpu.lock", "a") as f:
+            try: fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB); return True
+            except OSError: return False
+
+    def start(self, name, d, part_is_last=False):
+        """A report made beside the game, on the processor. A second one for the same walk takes the place of the first."""
+        if name in self.jobs and self.jobs[name][0].poll() is None: self.jobs[name][0].kill(); self.jobs[name][0].wait()
+        log = (self.out / f"{name.replace(' ', '_')}.log").open("w"); (d / "report.json").unlink(missing_ok=True); card = part_is_last and not self.card() and self.nobody_waits()
+        self.jobs[name] = subprocess.Popen(["nice", "-n", "10", sys.executable, "tests/walk_game.py", f"judge={d}"], cwd=ROOT, env=dict(os.environ, HF_HUB_OFFLINE="1", EVAL_DEVICE="cuda" if card else "cpu", EVAL_THREADS="10", **({"EVAL_SHORT": "1"} if part_is_last else {})), stdout=log, stderr=subprocess.STDOUT), d; self.say(name, f"started on the {'card' if card else 'processor'}")
+
     def judge(self, part):
-        if not (self.out / part / "play/frames.f64").exists(): return
-        if self.tool(f"judge {part}", ["tests/walk_game.py", f"judge={self.out / part}"], 60) and (self.out / part / "report.json").exists(): self.reports[part] = json.loads((self.out / part / "report.json").read_text())
+        d, name = self.out / part, f"judge {part}"
+        if not (d / "play/frames.f64").exists(): return
+        if not self.end: done = self.tool(name, ["tests/walk_game.py", f"judge={d}"], 60)
+        else:
+            if name not in self.jobs or part != "walk": self.start(name, d, part_is_last=part == "second")
+            p = self.jobs[name][0]
+            try: done = p.wait(max(20, 60 * self.left() - 15)) == 0; self.say(name, "done" if done else f"FAILED ({p.returncode}), read {name.replace(' ', '_')}.log")
+            except subprocess.TimeoutExpired: p.kill(); done = False; self.note(name, "not finished", "no time left for it")
+        if done and (d / "report.json").exists(): self.reports[part] = json.loads((d / "report.json").read_text())
+
+    def beside(self):
+        """While the second district plays: the report over the walk with its reload, and the clips."""
+        if self.end and (self.out / "walk/play/frames.f64").exists(): self.start("judge walk", self.out / "walk"); self.clipping = threading.Thread(target=self.vote, daemon=True); self.clipping.start()
 
     def run(self):
-        parts = dict(walk=lambda: self.walk("walk", "walk", 100, self.street), again=self.again, second=self.second, vote=self.vote, **{f"judge {p}": lambda p=p: self.judge(p) for p in ("walk", "second", "again")})
-        self.say("start", f"commit {(self.out / 'commit.txt').read_text().strip()[:8]}, street {(self.street / 'from.txt').read_text()}, options {' '.join(self.options) or 'none'}")
-        for name, part in parts.items():
-            try: part()
+        parts = dict(walk=lambda: self.walk("walk", "walk", 100, self.street), again=self.again, beside=self.beside, second=self.second, vote=self.vote, clips=self.clips_ready, **{f"judge {p}": lambda p=p: self.judge(p) for p in ("walk", "second", "again")})
+        order = ("walk", "again", "beside", "second", "judge second", "judge walk", "judge again", "clips") if self.end else tuple(p for p in parts if p != "clips")
+        self.say("start", f"commit {(self.out / 'commit.txt').read_text().strip()[:8]}, street {(self.street / 'from.txt').read_text()}, options {' '.join(self.options) or 'none'}" + (f", to end by {time.strftime('%H:%M', time.localtime(self.end))}" if self.end else ""))
+        for name in order:
+            try: parts[name]()
             except Exception as e: traceback.print_exc(); self.note(name, "FAILED", f"the test itself broke: {e!r}")
             try: self.report()                                              # after every part: whatever happens later, there is a report
             except Exception: traceback.print_exc(); self.say("report", "FAILED, read the log")
         self.say("end", f"{(time.time() - self.t0) / 60:.0f} minutes. Report: {self.out / 'report.md'}")
 
+    def clips_ready(self):
+        if hasattr(self, "clipping"): self.clipping.join(max(5, 60 * self.left()))
+
     def again(self):
         if self.ended and self.ended[0][1] in ("finished", "out of time"): return
-        left = self.left() - 35                                             # the second district, the clips and the reports need this much
+        left = self.left() - (8 if self.end else 35)                        # the second district, the clips and the reports need this much
         if self.card() or left < (3 if self.short else 25): return self.note("again", "not run", self.card() or "no time left for a second try")
         self.walk("again", "walk" if self.short or left > 85 else "again", 100 if left > 85 else 25, self.street)
 
@@ -111,6 +147,7 @@ class Night:
     def report(self):
         v = {k: ("not tested", []) for k in NAMES}
         def add(k, verdict, words): v[k] = (max(v[k][0], verdict, key=RANK.get), v[k][1] + [words])
+        if self.reports.get("second", {}).get("verdicts", {}).get("E1", {}).get("verdict") == "fail": add("E1", "fail", "In the second district: " + self.reports["second"]["verdicts"]["E1"]["why"])
         for part in ("walk", "again"):
             for k, r in self.reports.get(part, {}).get("verdicts", {}).items():
                 if k not in ("E2", "R1", "R2"): add(k, r["verdict"], (f"Second try: " if part == "again" else "") + r["why"] + "".join(f" [{Path(p).stem}]({part}/{p})" for p in r["pictures"]))
