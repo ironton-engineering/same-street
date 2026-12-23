@@ -38,6 +38,33 @@ def quad(center, normal, half, tall):
     return [[*(c - s), 0.0], [*(c + s), 0.0], [*(c + s), tall], [*(c - s), tall]]
 
 
+def close_up(f, box, tall: float):
+    """A door so near that its foot and top are cut off: where it stands and how wide it is, from the points in the box; as tall as the one it belongs to."""
+    from neural.memory import pixel_rays
+    (h, w), (x0, y0, x1, y1) = f.depth.shape, (float(v) for v in box)
+    if x0 < 6 or x1 > w - 6 or y1 < h - 6:
+        return None
+    rays, eye = (pixel_rays(f.K, h, w) @ f.c2w[:3, :3].T).numpy(), f.c2w[:3, 3].numpy()
+    cut = np.s_[int(max(0, y0)):int(y1):6, int(x0):int(x1):6]
+    z = f.depth.numpy()[cut]
+    p = (eye + z[..., None] * rays[cut])[np.isfinite(z)][:, :2]
+    if len(p) < 200:
+        return None
+    rng, best = np.random.default_rng(0), (0, None, None)
+    for a, b in p[rng.integers(len(p), size=(300, 2))]:
+        if (l := np.hypot(*(b - a))) > 0.1:
+            n = np.array([a[1] - b[1], b[0] - a[0]]) / l
+            on = (np.abs((p - a) @ n) < 0.04).mean()
+            best = max(best, (on, tuple(n), float(a @ n)), key=lambda q: q[0])
+    on, n, k = best
+    if on < 0.5:
+        return None
+    n = np.array(n) * np.sign(eye[:2] @ n - k)
+    k = k * (1 if n @ np.array(best[1]) > 0 else -1)
+    l, r = (eye[:2] + rays[h // 2, int(x)][:2] * (k - eye[:2] @ n) / (rays[h // 2, int(x)][:2] @ n) for x in (x0, x1))
+    return dict(center=(l + r) / 2, normal=n, half_width=float(np.hypot(*(l - r))) / 2, height=tall, score=float(on))
+
+
 def refit(folder, detector=None, say=print, least: float = 0.15, tries: int = 24) -> list[dict]:
     from neural.block import Block
     from world.affordances import GroundingDinoDetector
@@ -53,7 +80,7 @@ def refit(folder, detector=None, say=print, least: float = 0.15, tries: int = 24
         return seen[k]
     me = SimpleNamespace(S=SimpleNamespace(detector=lambda: SimpleNamespace(detect=detect)))
 
-    def look(zone, c, n, asks, far, size):
+    def look(zone, c, n, asks, far, size, tall):
         """The door near c. Its plane is fitted through points picked at random, and through glass that fails more often than not: many tries, then a vote."""
         near = min((q for q in spots if q["zone"] == zone), key=lambda q: math.dist(q["pos"][:2], c))
         toward = [f for f in views(folder, zone, near["spot"]) if (v := c - f.c2w[:2, 3].numpy()) @ f.c2w[:2, 2].numpy() > 0.5 * np.hypot(*v)]
@@ -61,6 +88,9 @@ def refit(folder, detector=None, say=print, least: float = 0.15, tries: int = 24
         for k in range(tries):
             torch.manual_seed(k)
             found += Block.find_door(me, toward, asks, lambda c_, n_: math.dist(c_, c) < far and float(n_ @ n) > 0.6, size=size, every=True)
+        if not found:                                                  # small rooms: one stands right in front of it
+            fits = lambda q: q is not None and math.dist(q["center"], c) < far and float(q["normal"] @ n) > 0.6 and size[0][0] < 2 * q["half_width"] < size[0][1]
+            found = [{**q, "score": float(e["score"]) * q["score"]} for f in toward for e in detect(f.rgb, asks, 1280) if e["score"] > 0.25 and fits(q := close_up(f, e["box_xyxy"], tall))]
         if not found:
             return None
         group = lambda d: [e for e in found if math.dist(d["center"][:2], e["center"][:2]) < 0.4]
@@ -71,8 +101,8 @@ def refit(folder, detector=None, say=print, least: float = 0.15, tries: int = 24
 
     for d in doors:
         c, n = np.array(d["center"][:2]), np.array(d["normal"][:2]) / np.hypot(*d["normal"][:2])
-        own = look(d["target_zone"], c, -n, INSIDE, 1.2, ((0.4, 3.0), (1.5, 4.6)))              # first, while the room still stands where it was put
-        new = look(d["source_zone"], c, n, OUTSIDE, 2.5, ((0.6, 3.0), (1.7, 4.2))) if d["source_zone"] not in rooms else None
+        own = look(d["target_zone"], c, -n, INSIDE, 1.2, ((0.4, 3.0), (1.5, 4.6)), d["height"])              # first, while the room still stands where it was put
+        new = look(d["source_zone"], c, n, OUTSIDE, 2.5, ((0.6, 3.0), (1.7, 4.2)), d["height"]) if d["source_zone"] not in rooms else None
         tell = lambda q: "not in the picture" if q is None else f"at {np.round(q['center'], 2)}, {2 * q['half_width']:.2f} m wide, {q['height']:.2f} m tall ({q['votes']} votes)"
         say(f"door to {d['target_zone']}: was at {np.round(c, 2)}, {2 * d['half_width']:.2f} m wide, {d['height']:.2f} m tall; from outside {tell(new) if d['source_zone'] not in rooms else 'kept'}; from inside {tell(own)}")
         c2, n2 = (c, n) if new is None else (new["center"], new["normal"])
