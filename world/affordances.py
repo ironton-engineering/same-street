@@ -52,6 +52,9 @@ class Affordance:
     state: str = "closed"    # "closed" | "open"
     source_kf_id: int = -1
     caption: str = ""
+    locked: bool = True
+    source_room: int | None = None
+    target_room: int | None = None
 
     def aabb_tuple(self) -> tuple[list[float], list[float]]:
         return (list(self.aabb_min), list(self.aabb_max))
@@ -299,6 +302,7 @@ def lift_detection_to_affordance(
         yaw=float(yaw),
         half_extents=[float(hx), float(hy), float(hz)],
         state="closed",
+        locked=(kind == "door"),
         source_kf_id=int(kf_id),
         caption=f"{det['label']} discovered at ({center[0]:.1f}, {center[1]:.1f}, {center[2]:.1f})",
     )
@@ -403,7 +407,7 @@ class AffordanceRegistry:
                 continue
             cos_ang = float(np.dot(vec / dist, fwd))
             # Allow looking downward at floor hatches with relaxed angle
-            min_cos = -0.2 if aff.kind == "hatch" else 0.25
+            min_cos = -0.2 if aff.kind == "hatch" else 0.65
             if cos_ang < min_cos:
                 continue
             sc = dist - 0.5 * cos_ang

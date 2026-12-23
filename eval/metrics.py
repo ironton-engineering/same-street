@@ -58,7 +58,8 @@ def project(X, P):
     c = np.einsum("tij,nj->nti", P, X); return c[..., :2] / np.where(np.abs(c[..., 2:]) < 1e-9, 1e-9, c[..., 2:])
 
 
-WORST_PX = 20.0
+WORST_PX = 20.0      # stands for 'could not be followed at all'
+MOST_TURN = 4.0      # degrees a frame (96 a second at 24 fps): the exact control is still followed at 3.75 and not at 5.6
 
 
 def _so3(w):
@@ -92,6 +93,7 @@ def rigid(frames, c2w, K, span=12, hop=6, every=2, limit=2.0):
         row = dict(frame=s + span // 2, lost=lost, points=len(t), asked_px=np.nan, solid_px=np.nan, loose=np.nan, cam_deg=np.nan, turn=np.nan, walk=np.nan)
         rel = c2w[s:s + span + 1, :3, :3]; row["turn"] = float(np.degrees(np.arccos(np.clip((np.einsum("ij,ij->", rel[0], rel[-1]) - 1) / 2, -1, 1))))
         row["walk"] = float(np.linalg.norm(c2w[s + span, :3, 3] - c2w[s, :3, 3]))
+        if row["turn"] / span > MOST_TURN: rows.append(row); continue                       # too fast for the tracker, so no verdict either way
         if len(t) < 40 and began >= 200: row["solid_px"] = WORST_PX              # plenty to follow, and none of it could be followed
         if len(t) >= 40:
             x = (t[:, idx] - K[:2, 2]) / f; base = np.linalg.inv(np.vstack([w2c[s], [0, 0, 0, 1]])); P = np.stack([(np.vstack([w2c[s + i], [0, 0, 0, 1]]) @ base)[:3] for i in idx])
@@ -128,12 +130,16 @@ def motion(frames, K=None):
     return np.array(yaw), np.array(move)
 
 
-def frozen(move, reach=8):
-    """Per frame: 1 where the picture stands still while on average it moves, just before and after. nan where nothing moves anyway."""
-    out = np.full(len(move), np.nan)
+def frozen(move, c2w=None, K=None, reach=8):
+    """Per frame: 1 where the picture stands still while on average it moves, just before and after. nan where nothing moves anyway.
+
+    With the requested camera, frames where the player was slowing down on purpose are left out."""
+    out = np.full(len(move), np.nan); ask = None
+    if c2w is not None:                              # requested motion per frame in pixels, a step counted as seen 8 m away
+        ask = np.r_[0, np.abs(np.diff(np.unwrap(np.arctan2(c2w[:, 1, 2], c2w[:, 0, 2])))) + np.linalg.norm(np.diff(c2w[:, :3, 3], axis=0), axis=1) / 8] * K[0, 0]
     for i in range(1, len(move)):
-        near = np.nanmean(move[max(1, i - reach):i + reach + 1])
-        if near > 1.0: out[i] = float(move[i] < 0.2 * near)
+        near = slice(max(1, i - reach), i + reach + 1); m = np.nanmean(move[near])
+        if m > 1.0 and (ask is None or ask[i] > 0.5 * ask[near].mean()): out[i] = float(move[i] < 0.2 * m)
     return out
 
 

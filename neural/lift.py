@@ -17,11 +17,12 @@ class Lifter:
         self.device = device
 
     @torch.no_grad()
-    def __call__(self, rgb: torch.Tensor, fov_x_deg: float | None = None) -> dict:
-        """rgb u8 HxWx3 -> depth (m along camera z, inf = sky), normal (camera space), K (pixels)."""
+    def __call__(self, rgb: torch.Tensor, fov_x_deg: float | None = None, quick: bool = False) -> dict:
+        """rgb u8 HxWx3 -> depth (m along camera z, inf = sky), normal (camera space), K (pixels).
+        quick: 62 ms instead of 223, depth within 0.3% (median) and 1.1% (p90) of the full setting (exp29)."""
         h, w = rgb.shape[:2]
         x = rgb.to(self.device).permute(2, 0, 1).float() / 255
-        out = self.model.infer(x, fov_x=fov_x_deg)
+        out = self.model.infer(x, fov_x=fov_x_deg, **(dict(use_fp16=True, refine_steps=1) if quick else {}))
         k = out["intrinsics"].float().clone()
         k[0] *= w
         k[1] *= h

@@ -7,6 +7,7 @@ to JSONL plus an aggregated summary report. Python 3.10+ compatible, zero extra 
 from __future__ import annotations
 
 import json
+import math
 import os
 import resource
 import time
@@ -31,7 +32,7 @@ def _system_rss_mb() -> float:
 
 
 def _vram_stats_mb(device: str | torch.device = "cuda") -> tuple[float, float]:
-    if not torch.cuda.is_available():
+    if torch.device(device).type != "cuda" or not torch.cuda.is_available():
         return 0.0, 0.0
     dev = torch.device(device)
     alloc = float(torch.cuda.memory_allocated(dev)) / (1024.0 * 1024.0)
@@ -60,19 +61,25 @@ class TelemetryLogger:
         self,
         h: int,
         w: int,
-        input_delay_ms: float,
+        input_delay_ms: float | None = None,
         frame_time_ms: float | None = None,
         extra: dict[str, Any] | None = None,
+        *,
+        input_delays_ms: list[float] | None = None,
     ) -> dict[str, Any]:
+        delays = input_delays_ms
+        if delays is None:
+            delays = [] if input_delay_ms is None else [input_delay_ms]
+        if any(not math.isfinite(d) or d < 0 for d in delays):
+            raise ValueError("Invalid input delay")
+        if frame_time_ms is not None and (not math.isfinite(frame_time_ms) or frame_time_ms <= 0):
+            raise ValueError("Invalid frame interval")
         now = time.perf_counter()
-        if frame_time_ms is None:
-            if self._last_t is None:
-                frame_time_ms = input_delay_ms
-            else:
-                frame_time_ms = (now - self._last_t) * 1000.0
+        if frame_time_ms is None and self._last_t is not None:
+            frame_time_ms = (now - self._last_t) * 1000.0
         self._last_t = now
 
-        fps = 1000.0 / max(frame_time_ms, 1e-3)
+        fps = 1000.0 / frame_time_ms if frame_time_ms else None
         vram_mb, vram_peak_mb = _vram_stats_mb(self.device)
         ram_mb = _system_rss_mb()
 
@@ -80,9 +87,10 @@ class TelemetryLogger:
             "build": self.build_tag,
             "frame_idx": len(self._records),
             "resolution": [int(w), int(h)],
-            "fps": round(fps, 2),
-            "frame_time_ms": round(float(frame_time_ms), 3),
-            "input_delay_ms": round(float(input_delay_ms), 3),
+            "fps": round(fps, 2) if fps is not None else None,
+            "frame_time_ms": round(float(frame_time_ms), 3) if frame_time_ms is not None else None,
+            "input_delay_ms": round(float(delays[-1]), 3) if delays else None,
+            "input_delays_ms": [round(float(d), 3) for d in delays],
             "vram_alloc_mb": round(vram_mb, 1),
             "vram_peak_mb": round(vram_peak_mb, 1),
             "system_ram_mb": round(ram_mb, 1),
@@ -96,19 +104,19 @@ class TelemetryLogger:
     def summary(self) -> dict[str, Any]:
         if not self._records:
             return {"build": self.build_tag, "frames": 0}
-        fps_vals = [r["fps"] for r in self._records]
-        lat_vals = [r["input_delay_ms"] for r in self._records]
-        ft_vals = [r["frame_time_ms"] for r in self._records]
+        lat_vals = sorted(d for r in self._records for d in r["input_delays_ms"])
+        ft_vals = [r["frame_time_ms"] for r in self._records if r["frame_time_ms"] is not None]
         vram_peak = max(r["vram_peak_mb"] for r in self._records)
         ram_peak = max(r["system_ram_mb"] for r in self._records)
         return {
             "build": self.build_tag,
             "frames": len(self._records),
             "resolution": self._records[-1]["resolution"],
-            "fps_mean": round(sum(fps_vals) / len(fps_vals), 2),
-            "frame_time_ms_mean": round(sum(ft_vals) / len(ft_vals), 3),
-            "input_delay_ms_mean": round(sum(lat_vals) / len(lat_vals), 3),
-            "input_delay_ms_p95": round(sorted(lat_vals)[int(0.95 * (len(lat_vals) - 1))], 3),
+            "fps_mean": round(1000 * len(ft_vals) / sum(ft_vals), 2) if sum(ft_vals) else None,
+            "frame_time_ms_mean": round(sum(ft_vals) / len(ft_vals), 3) if ft_vals else None,
+            "input_events": len(lat_vals),
+            "input_delay_ms_mean": round(sum(lat_vals) / len(lat_vals), 3) if lat_vals else None,
+            "input_delay_ms_p95": lat_vals[(95 * len(lat_vals) - 1) // 100] if lat_vals else None,
             "vram_peak_mb": round(vram_peak, 1),
             "system_ram_peak_mb": round(ram_peak, 1),
         }

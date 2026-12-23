@@ -17,8 +17,8 @@ from pathlib import Path
 os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")
 import numpy as np
 
-from .capture import ROOT, Capture, saved
-from .metrics import LPIPS, Realism, detail, flicker, frozen, lag, motion, revisit, rigid
+from .capture import Capture, Unfit, same_route, saved
+from .metrics import LPIPS, WORST_PX, Realism, detail, flicker, frozen, lag, motion, revisit, rigid
 
 HERE = Path(__file__).resolve().parent; OUT = HERE / "out"
 SHARE, WORST = "mean", "p90"        # shares are averaged; pixels and degrees take the worst tenth, so a fault only in fast turns still shows
@@ -68,6 +68,7 @@ class Meter:
 
     def measure(self, c: Capture, every=12, pair_every=6, parts=("look", "rigid", "flicker", "motion", "revisit")):
         """-> {metric: (frames, values)}"""
+        c.check()
         out = {}; put = lambda rows, k, f=None, s=1.0: out.__setitem__(k, (np.array([r["frame"] for r in rows]), s * np.array([r[f or k] for r in rows], float)))
         if "look" in parts:
             rows, self.maps = self.look(c.frames, range(0, len(c.frames), every)); put(rows, "detail")
@@ -78,7 +79,7 @@ class Meter:
             for k in ("solid_px", "cam_deg", "asked_px", "lost", "turn", "walk"): put(rows, k, s=1280 / c.frames.shape[2] if k[-2:] == "px" else 1)      # pixels of a 1280 wide picture
         if "flicker" in parts: rows = flicker(c.frames); put(rows, "pops", s=100); put(rows, "flicker")
         if "motion" in parts:
-            yaw, move = motion(c.frames, c.K); out["frozen"] = (np.arange(len(move)), 100 * frozen(move))
+            yaw, move = motion(c.frames, c.K); out["frozen"] = (np.arange(len(move)), 100 * frozen(move, c.c2w, c.K))
             if c.c2w is not None: out["lag"] = (np.array([0]), np.array([lag(yaw, c.c2w)]))
         if "revisit" in parts and c.pairs:
             rows = [dict(frame=j, **revisit(c.frames[i], c.frames[j], self.net)) for i, j in c.pairs[::pair_every]]
@@ -119,17 +120,20 @@ def card(c, m, anchors):
     for a in ("quality", "consistency", "fidelity"):
         p = {k: r["points"] for k, r in rows.items() if METRICS[k].axis == a and np.isfinite(r["points"])}
         if p: w = min(p, key=p.get); axes[a] = dict(points=p[w], held_back_by=w, not_measured=[k for k, x in METRICS.items() if x.axis == a and k not in p])
-    return dict(name=c.name, frames=len(c.frames), axes=axes, metrics=rows)
+    lost = 100 * float(np.mean(m["solid_px"][1][np.isfinite(m["solid_px"][1])] >= WORST_PX * 1280 / c.frames.shape[2])) if "solid_px" in m and np.isfinite(m["solid_px"][1]).any() else np.nan
+    return dict(name=c.name, frames=len(c.frames), axes=axes, metrics=rows, unfollowable=lost)
 
 
 def show(s):
     print(f"\n{s['name']}  ({s['frames']} frames)")
     for a, x in s["axes"].items(): print(f"  {a:12s}{x['points']:4.0f}   held back by {x['held_back_by']}" + (f"   not measured: {', '.join(x['not_measured'])}" if x["not_measured"] else ""))
     for k, r in s["metrics"].items(): print(f"    {k:11s}{r['value']:9.3f} {METRICS[k].unit:7s}[{r['ci'][0]:.3f}, {r['ci'][1]:.3f}]  {r['points']:4.0f}   {METRICS[k].what}")
+    if s["unfollowable"] > 0: print(f"    surfaces changed too much to be followed at all in {s['unfollowable']:.0f}% of half seconds (counted in solid_px as {WORST_PX:.0f})")
 
 
 def compare(a, b, ma, mb):
     """Same route, so differences are taken place by place before resampling. b minus a."""
+    same_route(a, b)
     print(f"\n{b.name} minus {a.name}   (an interval that leaves out 0 is a real difference)")
     for k in METRICS:
         if k not in ma or k not in mb or len(ma[k][1]) < 4: continue
@@ -142,10 +146,15 @@ def get(x): return Capture.load(x) if Path(x).is_dir() else saved(x)
 
 
 if __name__ == "__main__":
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]; meter = Meter(); OUT.mkdir(exist_ok=True)
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]; meter = Meter(); OUT.mkdir(exist_ok=True); refused = 0
     anchors = json.loads((HERE / "anchors.json").read_text()) if (HERE / "anchors.json").exists() else {}; done = []
     for x in args:
-        c = get(x); m = meter.measure(c); s = card(c, m, anchors); show(s); done.append((c, m))
+        try: c = get(x); m = meter.measure(c)
+        except (Unfit, ValueError, FileNotFoundError, AssertionError) as e: print(f"\nREFUSED {x}: {e}"); refused += 1; continue
+        s = card(c, m, anchors); show(s); done.append((c, m))
         (OUT / f"{c.name}.json").write_text(json.dumps(dict(s, series={k: [v[0].tolist(), np.round(v[1], 4).tolist()] for k, v in m.items()}), indent=1))
         c.frames = c.frames[:1]
-    if "--compare" in sys.argv: compare(done[0][0], done[1][0], done[0][1], done[1][1])
+    if "--compare" in sys.argv and len(done) == 2:
+        try: compare(done[0][0], done[1][0], done[0][1], done[1][1])
+        except Unfit as e: print(f"\nNOT COMPARED: {e}"); refused += 1
+    sys.exit(1 if refused else 0)

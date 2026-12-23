@@ -18,6 +18,8 @@ import inspect
 import json
 import math
 import time
+import warnings
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -25,7 +27,7 @@ from typing import Any
 import numpy as np
 import torch
 
-from .affordances import Affordance, AffordanceRegistry
+from .affordances import Affordance, AffordanceRegistry, GroundingDinoDetector, lift_detection_to_affordance
 from .context_router import ContextRouter
 from .depth_collider import InteractiveEdit, SparseOccupancyField
 from .emergent_projector import EmergentMemoryProjector
@@ -72,6 +74,7 @@ class EmergentPlayer:
     radius: float = 0.30
     height: float = 1.75
     sim_time: float = 0.0
+    room_id: int | None = None
 
 
 def check_depth_quality_gate(
@@ -82,8 +85,8 @@ def check_depth_quality_gate(
     max_scale: float = 1.55,
 ) -> tuple[bool, str]:
     """Depth-alignment quality gate (Claude exp03/exp04 finding: good paints 0.7-2.4%, copy failures ~30%)."""
-    if resid_pct is not None and float(resid_pct) > max_resid_pct:
-        return False, f"depth residual {float(resid_pct):.2f}% > {max_resid_pct:.1f}% threshold (likely duplicate/seam)"
+    if resid_pct is not None and not (0 <= float(resid_pct) <= max_resid_pct):
+        return False, f"depth residual {float(resid_pct):.2f}% outside [0, {max_resid_pct:.1f}]%"
     if scale is not None and not (min_scale <= float(scale) <= max_scale):
         return False, f"depth scale {float(scale):.3f} outside [{min_scale}, {max_scale}]"
     return True, "ok"
@@ -110,6 +113,10 @@ class EmergentWorld:
         player: EmergentPlayer | None = None,
         device: str = "cuda",
     ) -> None:
+        self.film = None
+        self._door_worker = None
+        self._door_error = None
+        self._door_job = self._door_next = self._door_evidence = None
         self.router = router
         self.occupancy = occupancy
         self.memory = memory if memory is not None else EmergentMemoryProjector(device=device, max_retrieve=6)
@@ -118,6 +125,17 @@ class EmergentWorld:
         self.player = player or EmergentPlayer(pos=[0.0, -20.0, 0.0], yaw=math.pi * 0.5, pitch=0.0)
         self._last_intent: str = ""
         self._prev_c2w: np.ndarray | None = None
+        self._tag_legacy_frames(self.memory)
+
+    def _tag_legacy_frames(self, store):
+        # Legacy street photos have no room identity. Never let them act as
+        # wildcard images in a basement or a closed room.
+        for frame in getattr(store, "frames", ()):
+            if getattr(frame, "zone", None) is None and hasattr(frame, "c2w"):
+                c = self._array(frame.c2w)
+                feet = c[:3, 3].tolist()
+                feet[2] -= self.player.eye_height
+                frame.zone = self.router.route(pos_xyz=feet, room_id=None)["zone_id"]
 
     @classmethod
     def from_spec(
@@ -166,7 +184,7 @@ class EmergentWorld:
         """
         p = pos_xyz if pos_xyz is not None else list(self.player.pos)
         if zone_id is None or zone_kind is None:
-            ctx = self.router.route(p, yaw=self.player.yaw, action_intent=self._last_intent)
+            ctx = self.router.route(room_id=self.player.room_id, pos_xyz=p, yaw=self.player.yaw, action_intent=self._last_intent)
             zone_id = int(ctx["zone_id"])
             zone_kind = str(ctx["zone_kind"])
 
@@ -187,28 +205,20 @@ class EmergentWorld:
             if aff.kind == "door" and aff.state == "open" and math.dist(aff.center, p) <= 12.0
         ]
 
-        if zkind in ("street", "elevated", "emergent"):
-            vis = {a.zone_id for a in self.router.anchors if a.kind in ("street", "elevated", "emergent")}
-            vis.add(zid)
-            if open_doors:
-                for a in self.router.anchors:
-                    if a.kind == "interior" and math.dist(a.center_xyz, p) <= 16.0:
-                        vis.add(a.zone_id)
-            return sorted(vis)
-
-        # Interior zone
+        outdoors = zkind in ("street", "elevated", "emergent")
         vis = {zid}
-        cur_anchor = next((a for a in self.router.anchors if a.zone_id == zid), None)
-        is_nested = bool(cur_anchor and cur_anchor.visual_meta.get("is_nested") == "1")
-        if not is_nested:
-            # Ground-floor shops have front windows/doors onto the adjacent street
-            for a in self.router.anchors:
-                if a.kind == "street" and math.dist(a.center_xyz, p) <= 22.0:
-                    vis.add(a.zone_id)
-        if open_doors:
-            for a in self.router.anchors:
-                if a.kind == "interior" and math.dist(a.center_xyz, p) <= 10.0:
-                    vis.add(a.zone_id)
+        if outdoors:
+            vis.update(a.zone_id for a in self.router.anchors if a.kind in ("street", "elevated", "emergent"))
+        for door in open_doors:
+            if door.locked or door.target_room is None:
+                continue
+            if (outdoors and door.source_room is None) or door.source_room == zid:
+                vis.add(door.target_room)
+            elif door.target_room == zid:
+                if door.source_room is not None:
+                    vis.add(door.source_room)
+                else:
+                    vis.update(a.zone_id for a in self.router.anchors if a.kind == "street")
         return sorted(vis)
 
     def _call_neural_render(
@@ -292,6 +302,10 @@ class EmergentWorld:
 
     def depth_at(self, c2w: np.ndarray, K: np.ndarray, h: int, w: int) -> torch.Tensor:
         """Probe memory depth (f32 HxW) in any direction regardless of which memory backend is injected."""
+        if self._is_neural_memory():
+            tick = self.tick_state(h=h, w=w, c2w=c2w, K=K)
+            return self._render_memory(c2w, K, h, w, tick["zone_id"], tick["state"],
+                                       tick["zone_kind"], tick["visible_zones"])["warped_depth"]
         if hasattr(self.memory, "depth_at"):
             try:
                 return self.memory.depth_at(c2w, K, h, w, current_state=self.state)
@@ -321,6 +335,8 @@ class EmergentWorld:
             raise KeyError(f"Unknown affordance state_key: {state_key}")
         aff = self.affordances.items[state_key]
         new_open = (aff.state != "open") if open_state is None else bool(open_state)
+        if new_open and aff.locked:
+            raise PermissionError(f"Locked portal: {state_key}")
         aff.state = "open" if new_open else "closed"
 
         # Synchronize collision carve/block volume in SparseOccupancyField
@@ -335,81 +351,202 @@ class EmergentWorld:
         )
         # Lossless state-tagged invalidation in memory (positional 2nd arg fits both Memory.invalidate(aabb, key) & EmergentMemoryProjector!)
         self.memory.invalidate(aff.aabb_tuple(), aff.state_key)
+        if self.film is not None and self.film is not self.memory:
+            self.film.invalidate(aff.aabb_tuple(), aff.state_key)
         return aff
 
-    def interact_portal(
-        self,
-        kind: str = "door",
-        name: str = "",
-        open_state: bool = True,
-        caption: str = "",
-        center: list[float] | None = None,
-        half_extents: list[float] | None = None,
-    ) -> Affordance:
-        """Open/close an affordance directly in front of (or beneath, for hatches) the player.
+    def interact_portal(self, kind: str = "door", open_state: bool | None = None) -> Affordance | None:
+        """Player input can only operate an existing, permitted portal."""
+        c = self.camera_pose()
+        aff = self.affordances.find_nearest(c[:3, 3], c[:3, 2], max_dist=2.8, kind_filter=kind)
+        if aff is None or aff.locked:
+            return None
+        if kind == "door":
+            if aff.target_room is None or self.player.room_id not in (aff.source_room, aff.target_room):
+                return None
+            # A nearby door to the side must not carve the wall under the reticle.
+            delta = np.asarray(aff.center[:2]) - c[:2, 3]
+            if abs(float(delta @ c[:2, 0])) > aff.half_extents[0] + 0.1:
+                return None
+        return self.toggle_affordance(aff.state_key, open_state)
 
-        If a nearby registered affordance already exists, toggles it; otherwise registers a new
-        emergent affordance with hinge line + AABB on the fly.
-        """
-        pl = self.player
-        c2w = self.camera_pose()
-        eye = c2w[:3, 3]
-        fwd = c2w[:3, 2]
-        if center is None:
-            near = self.affordances.find_nearest(eye, fwd, max_dist=2.8, kind_filter=kind)
-            if near is not None:
-                return self.toggle_affordance(near.state_key, open_state=open_state)
+    def _unbound_rooms(self, source_zone):
+        """Yield only entrances reachable from this street or parent room."""
+        streets = [a for a in self.router.anchors if a.kind == "street"]
+        source = next((a for a in self.router.anchors if a.zone_id == source_zone), None)
+        if source is None or source.kind not in ("street", "interior"):
+            return
+        nested = source.kind == "interior"
+        if nested and source.visual_meta.get("is_nested") == "1":
+            return
+        index = source.visual_meta["street_index"] if nested else str(streets.index(source))
+        assigned = {aff.target_room for aff in self.affordances.items.values()}
+        for room in self.router.anchors:
+            if room.kind != "interior" or room.zone_id in assigned:
+                continue
+            if room.visual_meta.get("street_index") != index or (room.visual_meta.get("is_nested") == "1") != nested:
+                continue
+            yield source, room
 
-        cy, sy = math.cos(pl.yaw), math.sin(pl.yaw)
-        if center is None:
-            if kind == "hatch":
-                center = [pl.pos[0] + 0.8 * cy, pl.pos[1] + 0.8 * sy, pl.pos[2] - 0.1]
-            else:
-                center = [pl.pos[0] + 1.2 * cy, pl.pos[1] + 1.2 * sy, pl.pos[2] + 1.1]
-        if half_extents is None:
-            half_extents = [0.65, 0.65, 0.90] if kind == "hatch" else [0.65, 0.35, 1.15]
+    def _bind_doors(self, found, source_zone):
+        """Bind at most one detected entrance per specified room. Other doors stay locked."""
+        for source, room in self._unbound_rooms(source_zone):
+            choices = [a for a in found if a.kind == "door" and a.target_room is None
+                       and "door" in a.label.lower() and "locked" not in a.label.lower()
+                       and a.score >= 0.28 and math.dist(a.center[:2], room.center_xyz[:2]) <= room.radius_m]
+            if not choices:
+                continue
+            door = min(choices, key=lambda a: math.dist(a.center[:2], room.center_xyz[:2]))
+            # A monocular estimate can place the lower edge below the street.
+            # Cover the whole standing player at this threshold, including the head.
+            floor = source.center_xyz[2]
+            door.center[2] = max(door.center[2], floor + self.player.height / 2)
+            door.half_extents[2] = max(door.half_extents[2], door.center[2] - floor + 0.05)
+            door.aabb_max[2] = max(door.aabb_max[2], door.center[2] + door.half_extents[2])
+            door.source_room = source.zone_id if source.kind == "interior" else None
+            door.target_room = room.zone_id
+            door.locked = False
 
-        # Build explicit Affordance with hinge line & AABB
-        state_key = name if (name and ":" in name) else f"{kind}:{self.affordances._next_id}"
-        if state_key not in self.affordances.items:
-            self.affordances._next_id += 1
-        cx, cy_p, cz = [float(v) for v in center]
-        hx, hy, hz = [float(v) for v in half_extents]
-        rad = math.hypot(hx, hy)
-        aabb_min = [cx - rad, cy_p - rad, cz - hz]
-        aabb_max = [cx + rad, cy_p + rad, cz + hz]
-        if kind == "hatch":
-            hinge_p0 = [cx - hx, cy_p - hy, cz]
-            hinge_p1 = [cx + hx, cy_p - hy, cz]
-            normal = [0.0, 0.0, 1.0]
-            yaw = 0.0
+    def _cross_door(self, x, y, nx, ny):
+        for a in self.affordances.items.values():
+            if a.kind != "door" or a.state != "open" or a.locked or a.target_room is None:
+                continue
+            room = self.player.room_id
+            if room not in (a.source_room, a.target_room):
+                continue
+            cx, cy, cz = a.center
+            if abs(self.player.pos[2] + 1.0 - cz) > a.half_extents[2]:
+                continue
+            dx, dy = a.normal[:2]
+            before = (x - cx) * dx + (y - cy) * dy
+            after = (nx - cx) * dx + (ny - cy) * dy
+            if (before < 0) == (after < 0):
+                continue
+            t = before / (before - after)
+            if math.hypot(x + (nx-x)*t - cx, y + (ny-y)*t - cy) <= a.half_extents[0]:
+                self.player.room_id = a.target_room if room == a.source_room else a.source_room
+                break
+
+    @staticmethod
+    def _array(value):
+        return value.detach().cpu().numpy() if isinstance(value, torch.Tensor) else np.asarray(value)
+
+    def discover_doors(self, frame, kf_id=0):
+        """Inspect one static, accepted image. Use the entrance query at native resolution."""
+        if self.affordances.detector is None:
+            self.affordances.detector = GroundingDinoDetector(local_files_only=True)
+        detector = self.affordances.detector
+        rgb, depth, c, K = map(self._array, (frame.rgb, frame.depth, frame.c2w, frame.K))
+        dets = detector.detect(rgb, queries=["interior door"] if self.player.room_id else ["glass entrance door", "shop door"],
+                               max_side=max(depth.shape)) if isinstance(detector, GroundingDinoDetector) else detector.detect(rgb)
+        dets = [d for d in dets if "door" in d["label"].lower()]
+        found = self.affordances.detect_and_register(
+            rgb, depth, self._array(frame.own), c, K, kf_id=kf_id, detections_override=dets)
+        self._bind_doors(found, frame.zone or self.tick_state(c2w=c)["zone_id"])
+        for a in found:
+            self.occupancy.add_or_toggle_edit(a.kind, a.state_key, a.center, a.half_extents, a.yaw,
+                                              open_state=False, caption=a.caption)
+        return found
+
+    @staticmethod
+    def _scan_doors(detector, interior, rgb, d, own, c, K):
+        """The worker owns these CPU arrays. It cannot edit the world."""
+        queries = ["interior door"] if interior else ["glass entrance door", "shop door"]
+        dets = (detector.detect(rgb, queries=queries, max_side=max(d.shape))
+                if isinstance(detector, GroundingDinoDetector) else detector.detect(rgb))
+        candidates = []
+        for det in dets:
+            if "door" not in det["label"].lower() or det["score"] < 0.28:
+                continue
+            lifted = lift_detection_to_affordance(det, d, own, None, c, K, "candidate")
+            if lifted is not None and lifted.kind == "door":
+                candidates.append((lifted.center, det))
+        return candidates
+
+    def _finish_door_scan(self, *, wait=False):
+        if self._door_job is None or (not wait and not self._door_job.done()):
+            return
+        job, self._door_job = self._door_job, None
+        zone, state, kid, args = self._door_active
+        self._door_active = None
+        _, _, rgb, d, own, c, K = args
+        try:
+            candidates = job.result()
+        except Exception as exc:
+            # Detection is optional. A model failure cannot prevent a save.
+            self._door_error = str(exc)
+            self._door_next = None
+            warnings.warn(f"Door detection stopped for this session: {exc}", RuntimeWarning)
+            return
+        prior = self._door_evidence
+        if candidates and state == self.state and any(self._unbound_rooms(zone)):
+            self._door_evidence = (zone, state, c[:3, 3].copy(), candidates)
+            if (prior and prior[:2] == (zone, state)
+                    and math.dist(prior[2], c[:3, 3]) >= self.occupancy.voxel_size):
+                agreed = [det for center, det in candidates
+                          if any(math.dist(center, old) < 0.5 for old, _ in prior[3])]
+                found = self.affordances.detect_and_register(
+                    rgb, d, own, c, K, kf_id=kid, detections_override=agreed)
+                self._bind_doors(found, zone)
+                for a in found:
+                    self.occupancy.add_or_toggle_edit(a.kind, a.state_key, a.center, a.half_extents,
+                                                      a.yaw, open_state=False, caption=a.caption)
+        if self._door_next is not None:
+            queued, self._door_next = self._door_next, None
+            if queued[1] == self.state and any(self._unbound_rooms(queued[0])):
+                self._start_door_scan(queued)
+
+    def _start_door_scan(self, scan):
+        if self._door_worker is None:
+            self._door_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="door")
+        self._door_active = scan
+        self._door_job = self._door_worker.submit(self._scan_doors, *scan[-1])
+
+    def _queue_door_scan(self, frame, d, own, c, K):
+        if self._door_error is not None:
+            return
+        pair = next(self._unbound_rooms(frame.zone), None)
+        if pair is None or self.film is None or not hasattr(frame, "rgb"):
+            return
+        source, room = pair
+        if math.dist(room.center_xyz[:2], c[:2, 3]) > 14.0:
+            return
+        if self._door_job is not None and self._door_next is not None:
+            return
+        if self.affordances.detector is None:
+            self.affordances.detector = GroundingDinoDetector(local_files_only=True)
+        args = (self.affordances.detector, source.kind == "interior",
+                self._array(frame.rgb).copy(), d.copy(), own.copy(), c.copy(), K.copy())
+        kid = next((i for i in reversed(range(len(self.film.frames))) if self.film.frames[i] is frame), -1)
+        scan = (frame.zone, self.state, kid, args)
+        if self._door_job is None:
+            self._start_door_scan(scan)
         else:
-            yaw = pl.yaw + math.pi * 0.5
-            tx, ty = math.cos(yaw), math.sin(yaw)
-            hinge_p0 = [cx - hx * tx, cy_p - hx * ty, cz - hz]
-            hinge_p1 = [cx - hx * tx, cy_p - hx * ty, cz + hz]
-            normal = [-cy, -sy, 0.0]
+            self._door_next = scan  # at most one running and one pending
 
-        aff = Affordance(
-            state_key=state_key,
-            kind=kind,
-            label="manhole cover" if kind == "hatch" else "door",
-            score=1.0,
-            aabb_min=aabb_min,
-            aabb_max=aabb_max,
-            hinge_p0=hinge_p0,
-            hinge_p1=hinge_p1,
-            normal=normal,
-            center=[cx, cy_p, cz],
-            yaw=yaw,
-            half_extents=[hx, hy, hz],
-            state="closed",
-            caption=caption or f"{kind} at ({cx:.1f}, {cy_p:.1f}, {cz:.1f})",
-        )
-        kept = self.affordances.register_affordance(aff)
-        return self.toggle_affordance(kept.state_key, open_state=open_state)
+    def absorb(self, frame):
+        """Add static depth evidence. A new video frame must never erase an established wall."""
+        self._finish_door_scan()
+        if not getattr(frame, "trust", True) or frame.zone not in self.visible_zone_ids():
+            return {"accepted": False}
+        state = self.state
+        if any(frame.state.get(k, "closed") != state.get(k, "closed") for k in state.keys() | frame.state.keys()):
+            return {"accepted": False}
+        d, c, K, own = map(self._array, (frame.depth, frame.c2w, frame.K, frame.own))
+        if not np.isfinite(c).all() or not np.isfinite(K).all() or min(K[0, 0], K[1, 1]) <= 0:
+            return {"accepted": False}
+        actor = getattr(frame, "dynamic_mask", None)
+        if actor is not None:
+            own = np.where(self._array(actor), 0, own)
+        if own.any():
+            self._queue_door_scan(frame, d, own, c, K)
+        stats = self.occupancy.ingest_depth_frame(
+            d, c, K, confidence=own, stride=8, carve_freespace=False,
+            require_confirmation=True, view_group=(frame.zone, tuple(sorted(state.items()))))
+        return {"accepted": stats["accepted_pts"] > 0, **stats}
 
     def step(self, input: EmergentInput | dict[str, Any] | None, dt: float) -> dict[str, Any]:
+        self._finish_door_scan()
         dt = max(0.0, float(dt))
         inp = EmergentInput.from_any(input)
         pl = self.player
@@ -418,25 +555,15 @@ class EmergentWorld:
         pl.yaw = (pl.yaw + inp.yaw_delta) % (2.0 * math.pi)
         pl.pitch = max(-self.MAX_PITCH, min(self.MAX_PITCH, pl.pitch + inp.pitch_delta))
 
-        if inp.action_intent:
-            self._last_intent = inp.action_intent
+        self._last_intent = inp.action_intent
 
         triggered_aff: Affordance | None = None
         if inp.interact:
             low_i = inp.action_intent.lower()
             is_hatch = any(k in low_i for k in ("manhole", "sewer", "hatch", "grate", "trapdoor"))
-            c2w = self.camera_pose()
-            near = self.affordances.find_nearest(
-                c2w[:3, 3], c2w[:3, 2], max_dist=2.8, kind_filter=("hatch" if is_hatch else None)
-            )
-            if near is not None:
-                triggered_aff = self.toggle_affordance(near.state_key)
-            else:
-                triggered_aff = self.interact_portal(
-                    kind="hatch" if is_hatch else "door",
-                    open_state=True,
-                    caption=inp.action_intent or ("Opened street manhole hatch" if is_hatch else "Opened doorway"),
-                )
+            triggered_aff = self.interact_portal("hatch" if is_hatch else "door")
+            if triggered_aff is None:
+                self._last_intent = ""
 
         # Horizontal movement with substepping against emergent neural voxel occupancy
         speed = self.SPRINT_SPEED if inp.sprint else self.WALK_SPEED
@@ -456,7 +583,12 @@ class EmergentWorld:
         collided = False
 
         if abs(disp_z) > 1e-6:
-            pz += disp_z
+            # Only a registered open shaft permits a vertical traversal.
+            if any(ed.kind == "hatch" and ed.state == "open"
+                   and ed.contains_point(px, py, ed.center[2]) for ed in self.occupancy.edits):
+                pz += disp_z
+            else:
+                collided = True
 
         for _ in range(n_sub):
             nx, ny, hit = self.occupancy.resolve_horizontal_collision(
@@ -466,6 +598,7 @@ class EmergentWorld:
                 radius=pl.radius,
                 height=pl.height,
             )
+            self._cross_door(px, py, nx, ny)
             px, py = nx, ny
             collided = collided or hit
 
@@ -476,10 +609,10 @@ class EmergentWorld:
                 pz = floor_z
 
         pl.pos = [float(px), float(py), float(pz)]
-        ctx = self.router.route(
-            pl.pos,
+        ctx = self.router.route(room_id=self.player.room_id,
+            pos_xyz=pl.pos,
             yaw=pl.yaw,
-            action_intent=inp.action_intent or self._last_intent,
+            action_intent=self._last_intent,
             active_edits=[asdict(e) for e in self.occupancy.edits if math.dist(e.center, pl.pos) < 8.0],
         )
 
@@ -584,6 +717,7 @@ class EmergentWorld:
                     kf_id=idx,
                     min_conf=min_conf,
                 )
+                self._bind_doors(new_affs, self.tick_state(c2w=c2w_np)["zone_id"])
                 for aff in new_affs:
                     self.occupancy.add_or_toggle_edit(
                         kind=aff.kind,
@@ -674,6 +808,8 @@ class EmergentWorld:
                 saved_pos = list(self.player.pos)
                 saved_yaw = float(self.player.yaw)
                 saved_pitch = float(self.player.pitch)
+                saved_room = self.player.room_id
+                saved_intent = self._last_intent
                 saved_time = float(self.player.sim_time)
                 try:
                     for _ in range(n_extra):
@@ -695,12 +831,14 @@ class EmergentWorld:
                     self.player.pos = saved_pos
                     self.player.yaw = saved_yaw
                     self.player.pitch = saved_pitch
+                    self.player.room_id = saved_room
+                    self._last_intent = saved_intent
                     self.player.sim_time = saved_time
         finally:
             self.WALK_SPEED = orig_walk
             self.MAX_PITCH = orig_pitch
 
-        tick = self.tick_state(h=h, w=w, K=K, action_intent=action_intent)
+        tick = self.tick_state(h=h, w=w, K=K)
         tick["collided_any"] = collided_any
         tick["triggered_affordance"] = triggered
         return poses, tick
@@ -723,8 +861,8 @@ class EmergentWorld:
         yaw_now = math.atan2(float(fwd[1]), float(fwd[0]))
         pitch_now = math.asin(max(-1.0, min(1.0, float(fwd[2]))))
         near_edits = [asdict(e) for e in self.occupancy.edits if math.dist(e.center, feet_pos) < 10.0]
-        ctx = self.router.route(
-            feet_pos, yaw=yaw_now, pitch=pitch_now, action_intent=action_intent or self._last_intent, active_edits=near_edits
+        ctx = self.router.route(room_id=self.player.room_id,
+            pos_xyz=feet_pos, yaw=yaw_now, pitch=pitch_now, action_intent=action_intent or self._last_intent, active_edits=near_edits
         )
         vis_zones = self.visible_zone_ids(zone_id=ctx["zone_id"], zone_kind=ctx["zone_kind"], pos_xyz=feet_pos)
         return {
@@ -856,7 +994,7 @@ class EmergentWorld:
         cam_pos = c2w_np[:3, 3].tolist()
         feet_pos = [cam_pos[0], cam_pos[1], cam_pos[2] - self.player.eye_height]
         fwd = c2w_np[:3, 2]
-        ctx = self.router.route(feet_pos, yaw=math.atan2(float(fwd[1]), float(fwd[0])), action_intent=self._last_intent)
+        ctx = self.router.route(room_id=self.player.room_id, pos_xyz=feet_pos, yaw=math.atan2(float(fwd[1]), float(fwd[0])), action_intent=self._last_intent)
 
         should_add = (not self._is_neural_memory()) if add_to_memory is None else bool(add_to_memory)
         kf_id = kf.get("id", -1)
@@ -906,6 +1044,7 @@ class EmergentWorld:
                 detections_override=detections_override,
                 min_conf=min_conf,
             )
+            self._bind_doors(new_affs, ctx["zone_id"])
             for aff in new_affs:
                 self.occupancy.add_or_toggle_edit(
                     kind=aff.kind,
@@ -930,23 +1069,54 @@ class EmergentWorld:
             **occ_stats,
         }
 
-    def save(self, out_dir: str | Path) -> Path:
-        p = Path(out_dir)
-        p.mkdir(parents=True, exist_ok=True)
-        occ_meta, occ_arrs = self.occupancy.serialize()
-        state = {
-            "schema": "emergent_world_v0.3",
-            "memory_backend": "neural_memory" if self._is_neural_memory() else "emergent_projector",
-            "player": asdict(self.player),
-            "last_intent": self._last_intent,
-            "router": self.router.serialize(),
-            "occupancy": occ_meta,
-            "affordances": self.affordances.serialize(),
-        }
-        (p / "emergent_state.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
-        np.savez_compressed(p / "occupancy.npz", **occ_arrs)
-        self.memory.save(p / "memory")
-        return p
+    def save(self, out_dir: str | Path, *, film=None) -> Path:
+        """Publish player, collision, both image stores and door states together."""
+        from atomic_save import memory_file, staged_save
+
+        def allowed(path):
+            if len(path.parts) == 1:
+                return path.name in {"emergent_state.json", "occupancy.npz", "memory", "film"}
+            return (len(path.parts) == 2 and path.parts[0] in {"memory", "film"}
+                    and (memory_file(Path(path.name)) or path.name == "keyframes.json"))
+
+        # Drain the bounded CPU queue on the simulation thread before the snapshot.
+        while self._door_job is not None:
+            self._finish_door_scan(wait=True)
+        if self._door_worker is not None:
+            self._door_worker.shutdown()
+            self._door_worker = None
+        film = self.film if film is None else film
+        with staged_save(out_dir, allowed=allowed) as p:
+            occ_meta, occ_arrs = self.occupancy.serialize()
+            state = {
+                "schema": "emergent_world_v0.4",
+                "has_film": film is not None,
+                "memory_backend": "neural_memory" if self._is_neural_memory() else "emergent_projector",
+                "player": asdict(self.player),
+                "last_intent": self._last_intent,
+                "router": self.router.serialize(),
+                "occupancy": occ_meta,
+                "affordances": self.affordances.serialize(),
+            }
+            (p / "emergent_state.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
+            np.savez_compressed(p / "occupancy.npz", **occ_arrs)
+            self.memory.save(p / "memory")
+            if film is not None:
+                film.save(p / "film")
+            for name, store in (("memory", self.memory), ("film", film)):
+                if store is None:
+                    continue
+                directory = p / name
+                if hasattr(store, "frames"):
+                    required = ["edits.json", "sky.npz"]
+                    expected_count = len(store.frames)
+                else:
+                    required = ["keyframes.json"]
+                    expected_count = len(store)
+                if (not all((directory / f).is_file() for f in required)
+                        or len(list(directory.glob("kf_*.npz"))) != expected_count):
+                    raise OSError(f"Incomplete {name} save")
+        return Path(out_dir)
 
     @classmethod
     def load(
@@ -959,9 +1129,9 @@ class EmergentWorld:
     ) -> "EmergentWorld":
         p = Path(in_dir)
         state = json.loads((p / "emergent_state.json").read_text(encoding="utf-8"))
-        occ_arrs = np.load(p / "occupancy.npz")
         router = ContextRouter.deserialize(state["router"])
-        occupancy = SparseOccupancyField.deserialize(state["occupancy"], occ_arrs)
+        with np.load(p / "occupancy.npz") as occ_arrs:
+            occupancy = SparseOccupancyField.deserialize(state["occupancy"], occ_arrs)
         if memory is not None:
             mem = memory
         elif memory_cls is not None:
@@ -972,6 +1142,20 @@ class EmergentWorld:
         else:
             mem = EmergentMemoryProjector.load(p / "memory", device=device)
         affordances = AffordanceRegistry.deserialize(state.get("affordances", {}), detector=affordance_detector)
+        # Old builds created a passage when E missed. Never restore a carve
+        # from that fallback. Keep the file untouched and do not reuse its ID.
+        for key, raw in state.get("affordances", {}).get("items", {}).items():
+            if "locked" in raw:
+                continue
+            old = affordances.items[key]
+            if old.source_kf_id == -1 and old.score == 1.0:
+                del affordances.items[key]
+                occupancy.edits = [ed for ed in occupancy.edits if ed.name != key]
+            elif old.locked:
+                old.state = "closed"
+                for ed in occupancy.edits:
+                    if ed.name == key:
+                        ed.state, ed.open_angle = "closed", 0.0
         player = EmergentPlayer(**state["player"])
         w = cls(
             router=router,
@@ -981,5 +1165,12 @@ class EmergentWorld:
             player=player,
             device=device,
         )
+        if state.get("has_film"):
+            from neural.film import Film
+            w.film = Film.load(p / "film", device=device)
+            if hasattr(w.memory, "edits"):
+                w.memory.edits.update(w.film.edits)
+                w.film.edits = w.memory.edits
+            w._tag_legacy_frames(w.film)
         w._last_intent = str(state.get("last_intent", ""))
         return w

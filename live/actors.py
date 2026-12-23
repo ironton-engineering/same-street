@@ -102,8 +102,9 @@ class Actors:
         return dr.antialias(out, r, clip, tri)[0], r[0, ..., 3] > 0
 
     @torch.no_grad()
-    def over(self, rgb, depth, c2w, K, t: float):
-        """Memory picture (f32 H W 3) and its depth -> the picture with people and their shadows, and a mask of the people."""
+    def over(self, rgb, depth, c2w, K, t: float, shadows: bool = False):
+        """Memory picture (f32 H W 3) and its depth -> the picture with people and their shadows, and a mask of the people.
+        shadows: the mask covers their shadows too, for a picture that will be stored."""
         h, w = depth.shape
         c2w, K = (torch.as_tensor(m, device=self.dev, dtype=torch.float32) for m in (c2w, K))
         w2c = torch.linalg.inv(c2w)
@@ -119,7 +120,7 @@ class Actors:
         light = (.42 + .62 * (n @ self.sun).clamp(min=0) + .12 * n[:, 2:3].squeeze(-1)).clamp(0, 1.1)[:, None]
         o, hit = self._draw(v, col * light, tri, w2c, K, h, w)
         m = (o[..., 4] * (o[..., 3] / o[..., 4].clamp(min=1e-3) < far + .25)).clamp(0, 1)[..., None]
-        return rgb * (1 - m) + (o[..., :3] / o[..., 4:].clamp(min=1e-3)).clamp(0, 1) * m, m[..., 0] > .3
+        return rgb * (1 - m) + (o[..., :3] / o[..., 4:].clamp(min=1e-3)).clamp(0, 1) * m, (m[..., 0] > .3) | (dark[..., 0] > .1 if shadows else False)
 
 
 def avenue(n: int = 9) -> Actors:

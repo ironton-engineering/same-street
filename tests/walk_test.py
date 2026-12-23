@@ -1,8 +1,7 @@
-"""Unified MVP Walk-Test, Sewer-Test, State-Toggle (P3), Loop-Closure (C2), Collision/Mirror (C1),
-and District-2 Generalization (E2) harness for the Neural-World-First `EmergentWorld`.
+"""Synthetic GPU regression suite for projection, collision, routing and serialization.
 
-Can run standalone with synthetic depth/RGB synthesis (zero pre-built 3D mesh, fast GPU check) OR
-with a live neural callback `imagine_fn(tick_view) -> kf_dict` for end-to-end evaluation.
+No complete MVP requirement is certified here. Even with a custom first image,
+the remaining images, hatch and route are fixtures. No real absence is timed.
 """
 
 from __future__ import annotations
@@ -16,7 +15,7 @@ from typing import Any, Callable
 import numpy as np
 import torch
 
-from world import EmergentWorld
+from world import EmergentWorld, Affordance
 
 
 def _make_planar_keyframe(
@@ -98,16 +97,16 @@ def run_emergent_walk_and_sewer_suite(
     w: int = 640,
     imagine_fn: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Run the full 6-step MVP walk test + Sewer Test + P3 state toggle + C1/C2/P4/P5 verification."""
+    """Run component checks, including a continuous physics loop in a partly empty field."""
     ew = EmergentWorld.from_spec(spec_dir, device="cuda")
     district = ew.router.district_name
-    print(f"\n=== Emergent Walk + Sewer Suite: {district} ({spec_dir}) ===")
+    print(f"\n=== Synthetic component checks: {district} ({spec_dir}) ===")
 
     # 1. C2 Hint-only StreetGraph Euclidean loop closure check (zero blocking walls!)
     closure_vec = ew.router.street_graph.loop_closure_vector()
     closure_err = math.hypot(closure_vec[0], closure_vec[1])
     assert closure_err < 1e-5, f"C2 street graph does not close! err={closure_err}"
-    print(f"[PASS] C2 Hint-only StreetGraph Euclidean loop closure error = {closure_err:.6f}m (4 streets)")
+    print(f"[PASS] Hint-only StreetGraph Euclidean loop closure error = {closure_err:.6f}m (4 streets)")
 
     # 2. Step 1 of Walk Test: Start on Street 0, verify directional prompt_sides (no quoted street names!)
     v0 = ew.query_view(h=h, w=w)
@@ -172,11 +171,12 @@ def run_emergent_walk_and_sewer_suite(
         for key, val in ew.occupancy._voxels.items()
     )
     assert not mirror_z_check, "Mirror collision firewall FAILED: phantom voxels created behind mirror!"
-    print(f"[PASS] C1 Emergent depth collision blocked player at dy={stopped_y - start_y:.2f}m (wall at 3.5m); mirror firewall rejected 100% of phantom mirror depth")
+    print(f"[PASS] Synthetic depth collision blocked player at dy={stopped_y - start_y:.2f}m (wall at 3.5m); mirror firewall rejected 100% of phantom mirror depth")
 
     # 4. Step 2 & P3 Lossless State-Tagged Keyframe Toggling!
     # Step back to original view, measure closed-door warped pixel colour, open door, paint open-door keyframe!
-    ew.player.pos = [0.0, start_y, 0.0]
+    ew.step({"forward": -1.0}, dt=(stopped_y - start_y) / ew.WALK_SPEED)
+    assert math.dist(ew.player.pos, [0.0, start_y, 0.0]) < 0.01
     v_closed_check = ew.query_view(h=h, w=w)
     cy, cx = h // 2, w // 2
     rgb_when_closed = v_closed_check["warped_rgb"][cy, cx].cpu().numpy()
@@ -211,7 +211,7 @@ def run_emergent_walk_and_sewer_suite(
     v_reopen = ew.query_view(h=h, w=w)
     rgb_reopen = v_reopen["warped_rgb"][cy, cx].cpu().numpy()
     assert rgb_reopen[0] > 0.75 and rgb_reopen[1] > 0.60, f"Re-opening door lost open interior paint! {rgb_reopen}"
-    print(f"[PASS] P3 Lossless state-tagged toggling: closed={rgb_reclosed.round(2).tolist()} <-> open={rgb_reopen.round(2).tolist()} (wall pinned cover={wall_cover:.2f})")
+    print(f"[PASS] Synthetic state-tagged toggling: closed={rgb_reclosed.round(2).tolist()} <-> open={rgb_reopen.round(2).tolist()} (wall pinned cover={wall_cover:.2f})")
 
     # Verify player can now walk right THROUGH the open door carve volume!
     for _ in range(90):
@@ -219,16 +219,21 @@ def run_emergent_walk_and_sewer_suite(
     assert ew.player.pos[1] > start_y + 4.2, f"Open door failed to carve passage! y={ew.player.pos[1]:.2f}"
     print(f"[PASS] Walked cleanly through opened emergent doorway (dy={ew.player.pos[1] - start_y:.2f}m)")
 
-    # 5. THE SEWER TEST (Unplanned Emergent Subterranean Exploration!)
-    # Return to street, randomly decide to open a manhole cover and climb down into the sewers (z = -3.5m)!
-    ew.player.pos = [0.0, start_y, 0.0]
-    ew.player.yaw = math.pi * 0.5
+    assert ew.player.room_id == door_aff.target_room
+    for _ in range(90):
+        ew.step({"forward": -1.0}, dt=0.05)
+    assert ew.player.room_id is None
+    assert math.dist(ew.player.pos[:2], [0, start_y]) < 0.01
+
+    # Explicit test fixture. Player input never creates a portal.
     ew.player.pitch = -0.35
-    manhole_aff = ew.interact_portal(
-        kind="hatch",
-        open_state=True,
-        caption="Lifted heavy cast-iron street manhole cover leading down into brick storm sewers",
-    )
+    y = start_y + 0.25
+    fixture = Affordance("hatch:fixture", "hatch", "manhole", 1.0,
+                         [-.4, y-.4, -1], [.4, y+.4, .25], [-.4, y, 0], [.4, y, 0],
+                         [0, 0, 1], [0, y, 0], 0, [.4, .4, .7], locked=False)
+    ew.affordances.register_affordance(fixture)
+    manhole_aff = ew.interact_portal("hatch", open_state=True)
+    assert manhole_aff is fixture
     hatch_key = manhole_aff.state_key
     assert ew.state[hatch_key] == "open"
 
@@ -263,28 +268,40 @@ def run_emergent_walk_and_sewer_suite(
     assert ew.player.pos[1] < sy0 + 2.95, f"Sewer wall failed C1 collision! dy={ew.player.pos[1]-sy0:.2f}"
     print(f"[PASS] SEWER TEST part 1: unplanned descent to z={sewer_pos[2]:.2f}m -> live subterranean zone '{v_sewer['zone_name']}', 0% street bleed, sewer walls solid!")
 
-    # Climb back up onto street & verify street memory returns with 0% sewer bleed!
-    ew.player.pos = [0.0, start_y, 0.0]
-    ew.player.yaw = math.pi * 0.5
-    ew._last_intent = ""
+    # Retrace the approach to the shaft, then climb to street level.
+    ew.step({"forward": -1.0}, dt=(ew.player.pos[1] - sy0) / ew.WALK_SPEED)
+    for _ in range(50):
+        ew.step({"vertical": 1.0}, dt=0.05)
+    assert math.dist(ew.player.pos, [0.0, start_y, 0.0]) < 0.01
     v_back_street = ew.query_view(h=h, w=w)
     assert v_back_street["zone_kind"] == "street"
     assert float(v_back_street["coverage_mask"][cy, cx].item()) > 0.4, "Street memory lost after sewer visit!"
 
-    # 6. Walk full closed loop around all 4 streets (C2) + simulate 30-minute absence (P4)!
+    # Walk the hint rectangle with normal collision and bounded steps.
+    # This tests movement only. Most of this field has no visual evidence.
     waypoints = ew.router.street_graph.waypoints_around_block((0.0, start_y))
     visited_streets = set()
-    for wp in waypoints:
-        ew.player.pos = [wp[0], wp[1], wp[2]]
-        ew.player.sim_time += 360.0  # 6 min per leg -> 36 minutes total away (> 30 min P4!)
-        tv = ew.tick_state(h=h, w=w)
-        visited_streets.add(tv["zone_slug"])
-    assert len(visited_streets) >= 4, f"Expected all 4 loop streets visited, got {visited_streets}"
-    assert math.hypot(ew.player.pos[0] - 0.0, ew.player.pos[1] - start_y) < 1e-4, "Loop did not close back to start!"
-    assert ew.player.sim_time >= 1800.0, "Simulated elapsed time must exceed 30 minutes (P4)"
-    print(f"[PASS] C2 + P4: walked full 4-street loop ({sorted(visited_streets)}), closed at start after {ew.player.sim_time/60:.1f} min")
+    began = ew.player.sim_time
+    for x, y, _ in waypoints[1:]:
+        for _ in range(400):
+            dx, dy = x - ew.player.pos[0], y - ew.player.pos[1]
+            dist = math.hypot(dx, dy)
+            if dist < 1e-6:
+                break
+            yaw = math.atan2(dy, dx)
+            ew.step({"yaw_delta": yaw - ew.player.yaw, "forward": 1},
+                    min(0.1, dist / ew.WALK_SPEED))
+        else:
+            raise AssertionError(f"Blocked on route to {(x, y)} at {ew.player.pos}")
+        visited_streets.add(ew.tick_state()["zone_slug"])
+    ew.step({"yaw_delta": math.pi / 2 - ew.player.yaw}, 0)
+    assert len(visited_streets) == 4
+    assert math.dist(ew.player.pos[:2], [0, start_y]) < 1e-5
+    print(f"[PASS] Physics loop, {ew.player.sim_time - began:.2f} simulation seconds")
+    before_save = ew.query_view(h=h, w=w)
+    assert torch.allclose(before_save["warped_rgb"][cy, cx], v_reopen["warped_rgb"][cy, cx], atol=0.05)
 
-    # 7. Step 6: Save, quit, reload (P5) and verify BOTH Street (door open!) AND Sewer return bit-identically!
+    # Reload in the same process.
     with tempfile.TemporaryDirectory() as tmpd:
         save_dir = Path(tmpd) / f"saved_{district}"
         ew.save(save_dir)
@@ -293,18 +310,19 @@ def run_emergent_walk_and_sewer_suite(
         assert ew2.state == ew.state, f"State drifted across reload: {ew2.state} != {ew.state}"
         assert ew2.state[door_key] == "open" and ew2.state[hatch_key] == "open"
 
-        # Compare street view after 30 min + reload against original open-door view
+        # Compare street view before and after reload
         v_street_reload = ew2.query_view(h=h, w=w)
-        diff_street = float((v_street_reload["warped_rgb"] - v_reopen["warped_rgb"]).abs().max().item())
-        assert diff_street < 1e-5, f"Street memory drifted across 30min + save/reload! max_diff={diff_street}"
+        diff_street = float((v_street_reload["warped_rgb"] - before_save["warped_rgb"]).abs().max().item())
+        assert diff_street < 1e-5, f"Street memory drifted across save/reload! max_diff={diff_street}"
 
         # Test memory.depth_at probe API directly
         d_probe = ew2.memory.depth_at(v_street_reload["c2w"], v_street_reload["K"], h, w, current_state=ew2.state)
         assert d_probe.is_cuda and tuple(d_probe.shape) == (h, w) and torch.isfinite(d_probe[cy, cx])
 
-        # Descend back into the unplanned SEWER after 30 min + save/reload -> EXACT SAME sewer must return!
-        ew2.player.pos = list(sewer_pos)
-        ew2.player.yaw = math.pi * 0.5
+        # Descend back into the unplanned SEWER after save/reload -> EXACT SAME sewer must return!
+        for _ in range(50):
+            ew2.step({"vertical": -1.0}, dt=0.05)
+        assert math.dist(ew2.player.pos, sewer_pos) < 0.01
         v_sewer_reload = ew2.query_view(h=h, w=w)
         assert v_sewer_reload["zone_kind"] == "subterranean"
         assert v_sewer_reload["zone_id"] == v_sewer["zone_id"], "Reloaded sewer did not match original emergent zone_id!"
@@ -321,7 +339,7 @@ def run_emergent_walk_and_sewer_suite(
         _ = ew.query_view(h=704, w=1280)
     torch.cuda.synchronize()
     ms_proj = (time.perf_counter() - t0) * 1000.0 / iters
-    print(f"[PASS] P4/P5 + SEWER TEST part 2: Street & unplanned Sewer returned bit-exact after 36 min + save/reload! (Triton Z-buf project @ 1280x704: {ms_proj:.2f} ms / {1000.0/ms_proj:.0f} FPS)")
+    print(f"[PASS] Synthetic street and sewer reload checks. (Triton Z-buf project @ 1280x704: {ms_proj:.2f} ms / {1000.0/ms_proj:.0f} FPS)")
 
     return {
         "district": district,
@@ -341,7 +359,7 @@ def main() -> None:
     r1 = run_emergent_walk_and_sewer_suite(root / "calder_bend")
     # Contrasting District (Arid desert medina): Saffron Wells
     r2 = run_emergent_walk_and_sewer_suite(root / "saffron_wells")
-    print("\nALL EMERGENT WALK + SEWER + E2 MULTI-DISTRICT TESTS PASSED!")
+    print("\nSYNTHETIC COMPONENT CHECKS PASSED (no MVP certification)")
     print("Coral Mile:", r0)
     print("Calder Bend:", r1)
     print("Saffron Wells:", r2)

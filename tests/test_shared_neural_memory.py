@@ -117,11 +117,14 @@ def main() -> None:
 
     # 5. Verify Claude's zone-filtered Memory API (zone= / zones= / allow_sky=False) eliminates sewer leak -> 0.0000!
     sewer_c2w = look_pose((0.0, 0.0, -3.5 + 1.65), yaw_deg=90.0, pitch_deg=10.0)
-    # (a) Untagged legacy keyframes (zone=None) stay visible everywhere by design
+    # (a) A raw render without a zone filter is the negative control.
+    assert all(f.zone is not None for f in mem.frames)
+    assert not ew.query_view(c2w=sewer_c2w, K=K0, h=h, w=w)["known"].any()
+    assert not torch.isfinite(ew.depth_at(sewer_c2w, K0, h, w)).any()
     r_sewer_untagged = mem.render(sewer_c2w, K0, h, w, ew.state, allow_sky=False)
     leak_untagged = float(r_sewer_untagged["known"].float().mean().item())
     sky_untagged = float((r_sewer_untagged["known"] & ~torch.isfinite(r_sewer_untagged["depth"])).float().mean().item())
-    print(f"[DIAG legacy untagged zone=None @ sewer z=-3.5m] known_leak={leak_untagged:.4f} (sky_leak={sky_untagged:.4f})")
+    print(f"[DIAG no zone filter @ sewer z=-3.5m] known_leak={leak_untagged:.4f} (sky_leak={sky_untagged:.4f})")
 
     # (b) Zone-tagged street keyframes (zone=tk_street['zone_id']) rendered via EmergentWorld.query_view at sewer!
     z_mem = NeuralMemory(device="cuda")

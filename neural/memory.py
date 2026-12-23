@@ -14,6 +14,8 @@ different state, so toggling a door brings back the same two pictures each time 
 from __future__ import annotations
 
 import json
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -329,19 +331,31 @@ class Memory:
 
     # -------------------------------------------------------------- save, load
     def save(self, path) -> None:
-        out = Path(path)
-        out.mkdir(parents=True, exist_ok=True)
-        for old in out.glob("kf_*.npz"):
-            old.unlink()
-        for k, f in enumerate(self.frames):
-            np.savez_compressed(out / f"kf_{k:05d}.npz", rgb=f.rgb.cpu().numpy(), depth=f.depth.cpu().numpy(),
-                                own=f.own.cpu().numpy(), c2w=f.c2w.cpu().numpy(), K=f.K.cpu().numpy(),
-                                meta=json.dumps({"prompt": f.prompt, "state": f.state, "zone": f.zone}))
-        if self.sky._tex is None and self.sky.height is not None:
-            self.sky.settle()                   # so the guessed part of the sky is saved too, not black
-        np.savez_compressed(out / "sky.npz", rgb=self.sky.rgb.cpu().numpy(), have=self.sky.have.cpu().numpy(),
-                            height=np.nan if self.sky.height is None else self.sky.height)
-        (out / "edits.json").write_text(json.dumps([[e.key, e.aabb, e.base] for e in self.edits.values()]))
+        from atomic_save import memory_file, staged_save
+
+        with staged_save(path, allowed=memory_file) as out:
+            # Only the caller touches CUDA. Bound host copies to four frames
+            # and propagate all compression failures before publishing.
+            pending = deque()
+            with ThreadPoolExecutor(max_workers=4, thread_name_prefix="save") as pool:
+                for k, f in enumerate(self.frames):
+                    if len(pending) == 4:
+                        pending.popleft().result()
+                    pending.append(pool.submit(
+                        np.savez_compressed, out / f"kf_{k:05d}.npz",
+                        rgb=f.rgb.cpu().numpy(), depth=f.depth.cpu().numpy(), own=f.own.cpu().numpy(),
+                        c2w=f.c2w.cpu().numpy(), K=f.K.cpu().numpy(),
+                        meta=json.dumps({"prompt": f.prompt, "state": f.state, "zone": f.zone}),
+                    ))
+                for future in pending:
+                    future.result()
+            if len(list(out.glob("kf_*.npz"))) != len(self.frames):
+                raise OSError("Incomplete keyframe save")
+            if self.sky._tex is None and self.sky.height is not None:
+                self.sky.settle()                   # so the guessed part of the sky is saved too, not black
+            np.savez_compressed(out / "sky.npz", rgb=self.sky.rgb.cpu().numpy(), have=self.sky.have.cpu().numpy(),
+                                height=np.nan if self.sky.height is None else self.sky.height)
+            (out / "edits.json").write_text(json.dumps([[e.key, e.aabb, e.base] for e in self.edits.values()]))
 
     @classmethod
     def load(cls, path, device: str = "cuda") -> "Memory":
@@ -351,7 +365,7 @@ class Memory:
             d = np.load(p)
             meta = json.loads(str(d["meta"]))
             t = lambda k: torch.from_numpy(d[k]).to(device)
-            mem.add(t("rgb"), t("depth"), d["c2w"], d["K"], t("own"), meta["prompt"], meta["state"], meta.get("zone"), sky=not dome.exists())
+            mem.add(t("rgb"), t("depth").float(), d["c2w"], d["K"], t("own"), meta["prompt"], meta["state"], meta.get("zone"), sky=not dome.exists())
         if dome.exists():
             d = np.load(dome)
             mem.sky.rgb, mem.sky.have = (torch.from_numpy(d[k]).to(device) for k in ("rgb", "have"))

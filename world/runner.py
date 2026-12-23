@@ -91,7 +91,7 @@ class EngineSession:
             self.telemetry.log_frame(
                 h=self.h,
                 w=self.w,
-                input_delay_ms=delay_ms,
+                input_delay_ms=None,
                 frame_time_ms=delay_ms,
                 extra={
                     "zone_id": view["zone_id"],
@@ -107,7 +107,8 @@ class EngineSession:
             "view": view,
             "step": step_info,
             "imagined": imagined_kf,
-            "input_delay_ms": delay_ms,
+            "input_delay_ms": None,
+            "processing_ms": delay_ms,
         }
 
     def close(self) -> dict[str, Any] | None:

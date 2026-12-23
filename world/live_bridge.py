@@ -286,7 +286,7 @@ class NeuralWorldBridge:
             self.telemetry.log_frame(
                 h=self.h,
                 w=self.w,
-                input_delay_ms=elapsed_ms,
+                input_delay_ms=None,
                 frame_time_ms=elapsed_ms,
                 extra={
                     "event": "station_build",
@@ -368,7 +368,8 @@ class NeuralWorldBridge:
             "built_station": station_res is not None,
             "station_result": station_res,
             "rendered": rendered,
-            "input_delay_ms": delay_ms,
+            "input_delay_ms": None,
+            "processing_ms": delay_ms,
         }
 
     def step_and_imagine(
@@ -485,7 +486,7 @@ class NeuralWorldBridge:
             self.telemetry.log_frame(
                 h=self.h,
                 w=self.w,
-                input_delay_ms=delay_ms,
+                input_delay_ms=None,
                 frame_time_ms=delay_ms,
                 extra={
                     "painted": bool(out.get("painted", False)),
@@ -515,5 +516,6 @@ class NeuralWorldBridge:
             "quality_reason": quality_reason,
             "kf_report": kf_report,
             "rendered": rendered,
-            "input_delay_ms": delay_ms,
+            "input_delay_ms": None,
+            "processing_ms": delay_ms,
         }

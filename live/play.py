@@ -1,116 +1,246 @@
-"""Walk around in a stored street. Every frame on screen comes from the video model.
+"""Walk around in a street. Every frame on screen comes from the video model.
 
-W A S D to walk, mouse or arrow keys to look, Esc to quit. Walls stop you (Neon's collision); people walk past (live/actors.py) and are never
-stored. mode=draw (default): every pixel is drawn from noise and memory is only a guide. mode=keep: the older way, starting from memory's own
-pixels, tears included. Options: street=folder chunk=2 people=9 test=1 (scripted keys, no window) secs=N. Speed and delay of every frame go to live/out/play_N.jsonl
+W A S D to walk, mouse or arrow keys to look, E to use a door, Esc to save and quit.  python live/play.py [option=value ...]
+  mode=walk   places you have seen are recalled, new ones are drawn from noise and remembered (neural/film.py). No limit on where you go.
+  mode=draw   every pixel from noise, nothing remembered; mode=keep: starts from the painted pictures' own pixels, tears included.
+              Both only have pictures from one spot, so they stay within 4 m of it.
+  street=folder   save=folder (walk only; none = don't save)   new=1 (start over; the old save is set aside, not deleted)
+  people=N (0 = nobody; never indoors)    test=1 (scripted keys, no window)   secs=N   test=out / again / door (fixed route, same cameras every time: out 7 m, turn, back,
+              turn, out again; `again` starts where `out` ended and does the last three legs, for after a restart;
+              `door` walks to the hardware store, opens it with E, goes in, looks round and comes out)
+   record=1 (video and camera of every frame, for eval/)
+Every run writes live/out/runs/<time>_<mode>/: frames.jsonl, keys.jsonl (key change -> first frame drawn after it), run.json, sheet.jpg.
 """
-import os, sys, threading, time
+import copy, json, os, sys, threading, time
 from collections import deque
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]; sys.path[:0] = [str(ROOT), str(ROOT / "live/vendor")]
-G = dict(a.split("=") for a in sys.argv[1:]); TEST = G.get("test") == "1"
+G = dict(a.split("=", 1) for a in sys.argv[1:]); TEST = "test" in G
 if TEST: os.environ["SDL_VIDEODRIVER"] = "dummy"
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 import numpy as np, pygame, torch
 from live.actors import avenue
 from live.gpu import gpu_lock
-from live.render import LiveRenderer
+from live.render import LiveRenderer, encode_prompt
+from neural.film import Recall, Walker
+from neural.lift import Lifter
 from neural.memory import Memory, fill_holes, look_pose
+from world.context_router import ContextRouter
 from world.emergent import EmergentWorld
 from world.telemetry import TelemetryLogger
-FPS, WALK, TURN, MOUSE, REACH = 24, 1.4, 60.0, 0.12, 4.0    # frames/s, m/s, deg/s, deg/pixel, m from the painted spot
-street = Path(G.get("street", ROOT / "live/out/streets/day")); n = int(G.get("chunk", 2)); draw = G.get("mode", "draw") == "draw"
-crowd = int(G.get("people", 9 if street.resolve() == ROOT / "live/out/streets/day" else 0))          # their paths are drawn for that street only
-R = LiveRenderer(chunk=n, window={1: 9, 2: 8, 3: 9}[n], sink={1: 3, 2: 2, 3: 3}[n], start=[1000.0, 625.0] if draw else 400.0)
+
+FPS, WALK, TURN, MOUSE, REACH = 24, 1.4, 60.0, 0.12, 4.0    # frames/s, m/s, deg/s, deg/pixel, m from a painted spot (draw and keep)
+MODE, SPEC = G.get("mode", "walk"), ROOT / "specs/coral_mile"; assert MODE in ("walk", "draw", "keep"), MODE
+street = Path(G.get("street", ROOT / "live/out/streets/day")).resolve(); home = street == ROOT / "live/out/streets/day"
+save = None if MODE != "walk" or G.get("save", "none" if TEST else "") == "none" else Path(G.get("save") or ROOT / f"live/out/saves/{street.name}")
+crowd = int(G.get("people", 9 if home else 0))      # their paths are drawn for that street only
+n = 2 if MODE == "walk" else int(G.get("chunk", 2))
+RUN = ROOT / f"live/out/runs/{time.strftime('%Y%m%d_%H%M%S')}_{MODE}"
+R = LiveRenderer(chunk=n, window={1: 9, 2: 8, 3: 9}[n], sink={1: 3, 2: 2, 3: 3}[n], start=[1000.0, 625.0] if MODE == "draw" else 400.0)
+
+
+quit_, FIXED = threading.Event(), G.get("test") in ("out", "again", "door")
+HALF, LEG = [(0, -20.0, False)] * 9, [(1, 0.0, False)] * 15                    # half a turn to the right; 15 chunks of 8 frames = 7 m
+ROUTE = {"out": [(0, 0.0, False)] * 3 + [(0, -16.0, False)] * 2 + LEG + HALF + LEG + HALF + LEG, "again": HALF + LEG + HALF + LEG,
+         "door": [(0, 0.0, False)] * 2 + LEG + LEG[:7] + [(0, 0.0, True)] + [(0, 0.0, False)] * 2 + LEG[:5] + [(0, 0.0, False)] * 3 + HALF + [(0, 0.0, False)] * 2 + LEG[:9] + HALF + [(0, 0.0, False)] * 2}
 
 
 class Player:
-    def __init__(self, mem):
-        """Starts where the first picture was taken. Walls and floor come from the depth in `mem`."""
-        self.w = EmergentWorld.from_spec(ROOT / "specs/coral_mile", device="cpu", memory=mem); self.w.hydrate_from_memory(snap_player_to_first=True)
-        self.w.WALK_SPEED, self.w.MAX_PITCH = WALK, np.radians(25); self.p = self.w.player; self.spots = np.stack([np.asarray(f.c2w.cpu())[:2, 3] for f in mem.frames]); self.z = self.p.pos[2]
-        self.keys, self.mouse, self.lock = (0, 0, 0, 0), [0.0, 0.0], threading.Lock()
+    """Keys in, camera poses out. Walls, floor and doors come from Neon's world."""
+
+    def __init__(self, world, spots=None):
+        self.w, self.p, self.spots, self.z = world, world.player, spots, world.player.pos[2]
+        world.WALK_SPEED, world.MAX_PITCH = WALK, np.radians(25)
+        self.route = []                                                        # fixed route: (forward, degrees to turn left, use) per chunk
+        self.keys, self.change, self.mouse, self.use, self.lock = (0, 0, 0, 0), 0, [0.0, 0.0], False, threading.Lock()
+
+    def press(self, keys):
+        """Called by the window. True if this is a change; `change` counts them."""
+        with self.lock:
+            if keys == self.keys: return False
+            self.keys, self.change = keys, self.change + 1; return True
 
     def ahead(self, frames, extra=0):
-        """Poses for the next frames if the keys stay as they are; `extra` more are only looked at, not walked."""
-        with self.lock: (f, s, t, u), (mx, my) = self.keys, self.mouse; self.mouse = [0.0, 0.0]
-        out, p, turn, look = [], self.p, np.radians(TURN / FPS), np.radians(MOUSE) / frames
+        """Poses for the next frames if the keys stay as they are; `extra` more are only looked at, not walked.
+        -> poses, number of the last key change they answer, door that was used."""
+        with self.lock: (f, s, t, u), (mx, my), use, change = self.keys, self.mouse, self.use, self.change; self.mouse, self.use = [0.0, 0.0], False
+        if self.route: f, turned, use = self.route.pop(0); mx, my, s, t, u = -turned / MOUSE, 0.0, 0, 0, 0
+        elif FIXED: f = s = t = u = 0; quit_.set()
+        out, p, turn, look, door = [], self.p, np.radians(TURN / FPS), np.radians(MOUSE) / frames, None
         for i in range(frames + extra):
-            if i == frames: keep = list(p.pos), p.yaw, p.pitch, p.sim_time, self.z
+            if i == frames: keep, z = copy.deepcopy(vars(p)), self.z
             was, mouse = list(p.pos), i < frames
-            self.w.step(dict(forward=f, right=s, yaw_delta=-t * turn - mx * look * mouse, pitch_delta=u * turn - my * look * mouse), 1 / FPS)
-            far = lambda q: np.hypot(*(self.spots - q[:2]).T).min()
-            if far(p.pos) > max(REACH, far(was)): p.pos = was               # stay where the street has been painted
+            r = self.w.step(dict(forward=f, right=s, yaw_delta=-t * turn - mx * look * mouse, pitch_delta=u * turn - my * look * mouse, interact=use and i == 0), 1 / FPS)
+            door = r["triggered_affordance"] or door
+            if self.spots is not None:                                         # stay where the street has been painted
+                far = lambda q: np.hypot(*(self.spots - q[:2]).T).min()
+                if far(p.pos) > max(REACH, far(was)): p.pos = was
             self.z += (p.pos[2] - self.z) * .12                                # the stored floor is bumpy: ease the eye over it
             out.append(look_pose((p.pos[0], p.pos[1], self.z + p.eye_height), np.degrees(p.yaw), np.degrees(p.pitch)))
-        if extra: p.pos, p.yaw, p.pitch, p.sim_time, self.z = keep
-        return out
+        if extra: vars(p).update(keep); self.z = z
+        return out, change, door
 
 
-frames, quit_, log = deque(), threading.Event(), {"make": [], "late": 0, "delay": []}
-def see(mem, K, folk, poses, t, h=704, w=1280):
-    """Memory's picture for each (frame number, pose) with the people drawn over it, and which pixels are people."""
-    pic, who = [], []; k = torch.as_tensor(K).clone().float(); k[0] *= w / 1280; k[1] *= h / 704
-    for i, c in poses:
-        r = mem.render(c, k, h, w); f = fill_holes(r["rgb"], r["known"], r["depth"]); m = None
-        if folk: f, m = folk.over(f, r["depth"], c, k, t + i / FPS)
-        pic.append(f); who.append(m)
-    return torch.stack(pic).clamp(0, 1), torch.stack(who) if folk else None
+class Spot:
+    """draw and keep: the painted pictures of one spot, with people drawn over them."""
+
+    def __init__(self, hint, folk): self.m, self.K, self.folk = hint, hint.frames[0].K, folk
+
+    def see(self, poses, t, where, h=704, w=1280):
+        pic, who = [], []; k = torch.as_tensor(self.K).clone().float(); k[0] *= w / 1280; k[1] *= h / 704
+        for i, c in poses:
+            r = self.m.render(c, k, h, w, **where); f = fill_holes(r["rgb"], r["known"], r["depth"]); m = None
+            if self.folk: f, m = self.folk.over(f, r["depth"], c, k, t + i / FPS)
+            pic.append(f); who.append(m)
+        return torch.stack(pic).clamp(0, 1), torch.stack(who) if self.folk else None
+
+    def step(self, poses, ahead, t, where, zone, inside):
+        m, at = len(poses), list(enumerate(poses + ahead)); first = R.at == 0
+        if MODE == "draw": return R.draw(self.see(at[0:m:4] if first else at[3:m:4], t, where, 480, 832)[0], self.see(at[:1], t, where)[0][0] if first else None), {}
+        pic, who = self.see(at, t, where); return R.chunk(pic[:m], pic[m:], masks=[(who[:m], .83333)] if self.folk else None), {}
+
+    def rest(self, spare): return False
 
 
-def make(mem, K, folk, poses, t, m, first):
-    """The next m finished frames. `poses` holds 3 more than that in keep mode: the small encoder looks that far ahead."""
-    at = list(enumerate(poses))
-    if draw: return R.draw(see(mem, K, folk, at[0::4] if first else at[3::4], t, 480, 832)[0], see(mem, K, folk, at[:1], t)[0][0] if first else None)
-    pic, who = see(mem, K, folk, at, t); return R.chunk(pic[:m], pic[m:], masks=[(who[:m], .83333)] if folk else None)
+class Street:
+    """walk: recall what was seen, draw and remember the rest, and grow the walls along with it."""
+
+    def __init__(self, hint, lifter, scene, world, folk=None):
+        self.folk = folk
+        self.rec, self.world = Recall(hint, lifter, hint.frames[0].K), world
+        if getattr(world, "film", None) is not None: self.rec.film = world.film
+        world.film = self.rec.film; self.walled = len(world.film.frames); self.w = Walker(R, self.rec, scene)
+
+    def step(self, poses, ahead, t, where, zone, inside):
+        when = {id(p): t + i / FPS for i, p in enumerate(poses + ahead)}
+        over = (lambda rgb, depth, p: self.folk.over(rgb, depth, p, self.rec.K, when[id(p)], shadows=True)) if self.folk and not inside else None
+        return self.w.step(poses, ahead=ahead, later=True, zone=zone, over=over, **where)
+
+    def rest(self, spare: float):
+        """After a chunk: store one frame, more while there is time. -> did it do anything"""
+        busy = bool(self.w.wait)
+        if busy: self.w.settle(1)
+        while self.w.wait and spare > 0.1: t = time.perf_counter(); self.w.settle(1); spare -= time.perf_counter() - t
+        for f in self.rec.film.frames[self.walled:]:
+            if hasattr(self.world, "absorb"): self.world.absorb(f); self.walled += 1; continue
+            self.world.occupancy.ingest_depth_frame(f.depth.float().cpu().numpy(), f.c2w.cpu().numpy(), f.K.cpu().numpy(), confidence=f.own.float().cpu().numpy(), stride=8, max_depth=14.0, min_confidence=.5); self.walled += 1
+        return busy
 
 
-def work(mem, K, me, folk):
-    cost, first, t0 = 0.25, True, 0.0
-    while not quit_.is_set():
-        if len(frames) / FPS > cost + 0.03: time.sleep(0.002); continue            # look at the keys as late as we can afford
-        t = time.perf_counter(); m = 4 * n - (3 if first else 0)
-        o = make(mem, K, folk, me.ahead(m, 0 if draw else 3), t0, m, first).cpu().numpy(); first = False; t0 += m / FPS
-        frames.extend((f, t) for f in o); dt = time.perf_counter() - t; cost = max(dt, 0.9 * cost + 0.1 * dt); log["make"].append(dt / m)
+frames, log = deque(), {"make": [], "rest": [], "recalled": [], "doors": [], "zones": [], "error": None}; pace = [1 / FPS]
+def work(view, me, texts):
+    cost, first, t0, text = 0.3, True, 0.0, None
+    try:
+        while not quit_.is_set():
+            spare = len(frames) * pace[0] - cost - 0.03
+            if spare > 0:                                                      # look at the keys as late as we can afford
+                if not view.rest(spare): time.sleep(0.002)
+                continue
+            t = time.perf_counter(); m = 4 * n - (3 if first else 0)
+            poses, change, door = me.ahead(m, 3); tick = me.w.tick_state()
+            if door: log["doors"].append(door["state_key"] + " " + door["state"]); me.w.film.invalidate((door["aabb_min"], door["aabb_max"]), door["state_key"]) if MODE == "walk" else None
+            if texts.get(tick["zone_id"], texts[None]) != text:                # each room has its own text; every street shares the launch scene
+                text = texts.get(tick["zone_id"], texts[None]); R.set_prompt(text); log["zones"].append([round(t0, 2), tick["zone_name"]])
+                if MODE == "walk": view.w.scene = text
+            o, info = view.step(poses[:m], poses[m:], t0, dict(state=tick["state"], zones=tick["visible_zones"], allow_sky=tick["allow_sky"]), tick["zone_id"], tick["zone_kind"] == "interior")
+            o = o.cpu().numpy(); first = False; t0 += m / FPS
+            frames.extend((f, change, c, info.get("recalled")) for f, c in zip(o, poses)); dt = time.perf_counter() - t; log["make"].append(dt / m); log["recalled"].append(bool(info.get("recalled")))
+            t = time.perf_counter(); view.rest(0); log["rest"].append((time.perf_counter() - t) / m)
+            cost = max(dt, 0.9 * cost + 0.1 * dt); each = (time.perf_counter() - t + dt) / m
+            pace[0] = max(1 / FPS, each * 1.02 if each * FPS > .97 else 0, pace[0] * .9)       # too slow for 24: play evenly slower, never stop and go
+    except BaseException as e: log["error"] = e; quit_.set(); raise
+
+
+SCRIPT = [(1, "."), (.53, "R"), (.5, "."), (5, "W"), (.3, "."), (3, "R"), (.3, "."), (5, "W"), (.3, "."), (3, "R"), (.3, "."), (5, "W"), (1, "E")] if MODE == "walk" else [(1.37, k) for k in ".WR.LSD"] * 4
+KEY = {".": (0, 0, 0, 0), "E": (0, 0, 0, 0), "W": (1, 0, 0, 0), "S": (-1, 0, 0, 0), "D": (0, 1, 0, 0), "R": (0, 0, 1, 0), "L": (0, 0, -1, 0)}; UNTIL = np.cumsum([d for d, _ in SCRIPT])
+
+
+def warm_up(hint, folk, lifter, world):
+    """Run every path once on a throwaway memory, so nothing compiles while someone is walking."""
+    c = world.camera_pose(); o = c[:3, 3]; yaw = np.degrees(world.player.yaw); at = lambda a: [look_pose(o, yaw + a)] * 8
+    film = getattr(world, "film", None); world.film = None; where = dict(state={}, zones=None, allow_sky=True)
+    for _ in range(2):
+        view = Street(hint, lifter, "", world, folk) if MODE == "walk" else Spot(hint, folk); view.walled = 10 ** 9 if MODE == "walk" else 0; R.begin()
+        for i in range(2 * R.window // n + 2):
+            m = 4 * n - (3 if i == 0 else 0); q = at(30 * min(i, 5)) + at(30 * min(i, 5)); view.step(q[:m], q[m:m + 3], 0.0, where, None, False); view.rest(1)
+    world.film = film; torch.cuda.empty_cache()
 
 
 with gpu_lock():
-    scene = (street / "scene.txt").read_text()
-    if crowd: scene = scene.replace("The street is quiet and empty.", "").strip() + " People in summer clothes walk along the pavements and cross the road. Unedited documentary video, first-person walking view."
-    R.set_prompt(scene); R.to_gpu(); mem = Memory.load(street / "mem"); K = mem.frames[0].K; folk = avenue(crowd) if crowd else None; me = Player(mem)
-    print("warming up", flush=True)
-    for k in range(2):
-        R.begin()
-        for i in range(R.window // n + 3):
-            m = 4 * n - (3 if i == 0 else 0); make(mem, K, folk, [me.w.camera_pose()] * (m if draw else m + 3), 0.0, m, i == 0)
-    R.begin(); torch.cuda.reset_peak_memory_stats()
+    scene = (street / "scene.txt").read_text().strip()
+    if crowd: scene = scene.replace("The street is quiet and empty.", "").strip() + " People in summer clothes walk along the pavements and cross the road."
+    if "Unedited" not in scene or crowd: scene += " Unedited documentary video, first-person walking view."
+    texts = {None: scene}
+    for a in ContextRouter.from_spec(SPEC).anchors if MODE == "walk" else []:
+        if a.kind == "interior": texts[a.zone_id] = a.prompt.replace("Unedited documentary photograph.", "").strip() + " Unedited documentary video, first-person walking view."
+    for v in texts.values(): encode_prompt(v)                                  # now, while the 11 GB text encoder still fits
+    R.set_prompt(scene); R.to_gpu(); lifter = Lifter() if MODE == "walk" else None; back = save is not None and (save / "emergent_state.json").exists()
+    if back and G.get("new") == "1": save.rename(save.with_name(f"{save.name}_{time.strftime('%Y%m%d_%H%M%S')}")); back = False
+    if back: world = EmergentWorld.load(save, device="cuda"); hint = world.memory; print(f"welcome back: {len(world.film.frames)} pictures of where you have been", flush=True)
+    else:
+        hint = Memory.load(street / "mem"); world = EmergentWorld.from_spec(SPEC, device="cuda", memory=hint); world.hydrate_from_memory(snap_player_to_first=True)
+        if hasattr(world, "discover_doors"): world.discover_doors(hint.frames[0], kf_id=0)
+        for f in hint.frames:                                                  # an untagged picture belongs to the place it was taken from
+            if f.zone is None: f.zone = world.tick_state(c2w=f.c2w.cpu().numpy())["zone_id"]
+    folk = avenue(crowd) if crowd else None
+    print("warming up", flush=True); warm_up(hint, folk, lifter, world)
+    view = Street(hint, lifter, scene, world, folk) if MODE == "walk" else Spot(hint, folk)
+    me = Player(world, None if MODE == "walk" else np.stack([f.c2w.cpu().numpy()[:2, 3] for f in hint.frames]))
+    if FIXED: me.route = list(ROUTE[G["test"]])
+    R.begin(); torch.cuda.reset_peak_memory_stats(); RUN.mkdir(parents=True); tel = TelemetryLogger(RUN / "frames.jsonl", build_tag=f"live_{MODE}{4 * n}"); keylog = (RUN / "keys.jsonl").open("w")
     pygame.init(); win = pygame.display.set_mode((1280, 704), 0 if TEST else pygame.SCALED | pygame.RESIZABLE); pygame.display.set_caption("Same Street")
     if not TEST: pygame.event.set_grab(True); pygame.mouse.set_visible(False); pygame.mouse.get_rel()
-    font = pygame.font.Font(None, 24); th = threading.Thread(target=work, args=(mem, K, me, folk), daemon=True); th.start()
-    while len(frames) < 4 * n: time.sleep(0.005)
-    nxt = t0 = time.perf_counter(); shown, pending, shots = 0, None, []; tel = TelemetryLogger(ROOT / f"live/out/play_{n}.jsonl", build_tag=f"live_chunk{n}")
+    font = pygame.font.Font(None, 24); th = threading.Thread(target=work, args=(view, me, texts), daemon=True); th.start()
+    # The first chunk has only 4*n-3 frames. Pacing can pause the
+    # producer until the display consumes one of them.
+    while not frames and not quit_.is_set(): time.sleep(0.005)
+    alive = nxt = t0 = time.perf_counter(); shown, lost, late, dry, wait, delay, shots, film, used = 0, 0, 0, 0.0, deque(), [], [], [], False
     while not quit_.is_set():
         now = time.perf_counter(); el = now - t0
-        if el > float(G.get("secs", 40 if TEST else 1e9)): quit_.set()
+        if el > float(G.get("secs", UNTIL[-1] if TEST and not FIXED else 1e9)): quit_.set()
         for e in pygame.event.get():
             if e.type == pygame.QUIT or e.type == pygame.KEYDOWN and e.key == pygame.K_ESCAPE: quit_.set()
-        if TEST: keys = [(0, 0, 0, 0), (1, 0, 0, 0), (0, 0, 1, 0), (0, 0, 0, 0), (0, 0, -1, 0), (-1, 0, 0, 0), (0, 1, 0, 0)][int(el / 1.37) % 7]
+            if e.type == pygame.KEYDOWN and e.key == pygame.K_e: me.use = True
+        if FIXED: keys = me.keys
+        elif TEST:
+            name = SCRIPT[min(int(np.searchsorted(UNTIL, el, "right")), len(SCRIPT) - 1)][1]; keys = KEY[name]
+            if name == "E" and not used: me.use = used = True
         else:
             k = pygame.key.get_pressed(); keys = (k[pygame.K_w] - k[pygame.K_s], k[pygame.K_d] - k[pygame.K_a], k[pygame.K_RIGHT] - k[pygame.K_LEFT], k[pygame.K_UP] - k[pygame.K_DOWN])
             dx, dy = pygame.mouse.get_rel()
             with me.lock: me.mouse[0] += dx; me.mouse[1] += dy
-        if keys != me.keys: pending = pending or now
-        with me.lock: me.keys = keys
+        if me.press(keys): wait.append((me.change, now, keys))
         if now < nxt: time.sleep(min(0.002, nxt - now)); continue
-        if not frames: log["late"] += 1; nxt = now + 0.004; continue
-        f, asked = frames.popleft(); nxt = max(nxt + 1 / FPS, now)
-        if pending and asked >= pending: log["delay"].append(time.perf_counter() - pending); pending = None
+        if frames: alive = now
+        elif TEST and now - alive > 20: log["error"] = RuntimeError("no new frame for 20 s"); quit_.set()      # never sit on the GPU lock
+        if not frames: late += 1; dry += 0.004; nxt = now + 0.004; time.sleep(0.004); continue
+        f, change, pose, old = frames.popleft(); nxt = max(nxt + pace[0], now)
         win.blit(pygame.image.frombuffer(f.tobytes(), (1280, 704), "RGB"), (0, 0)); shown += 1
-        d = log["delay"][-8:]; win.blit(font.render(f"{shown / max(el, 1e-6):.1f} frames/s   key to screen {np.mean(d) * 1000 if d else 0:.0f} ms", True, (255, 255, 255), (0, 0, 0)), (8, 8)); pygame.display.flip()
-        tel.log_frame(704, 1280, (time.perf_counter() - asked) * 1000)            # age of the keys this frame was drawn from
-        if TEST and shown % 60 == 0: shots.append(f[::2, ::2])
-    th.join(5); tel.close(); el = time.perf_counter() - t0; d = np.array(log["delay"] or [0]) * 1000
-    print(f"chunk {n}: {shown / el:.1f} frames/s on screen, renderer could do {1 / np.mean(log['make'][5:]):.1f}; key to screen mean {d.mean():.0f} ms, worst {d.max():.0f} ({len(d)} presses); ran dry {log['late']} times; peak {torch.cuda.max_memory_allocated() / 2**30:.1f} GiB")
+        win.blit(font.render(f"{shown / max(el, 1e-6):.1f} frames/s   key to screen {np.mean(delay[-8:]) if delay else 0:.0f} ms" + ("" if old is None else "   recalled" if old else "   new"), True, (255, 255, 255), (0, 0, 0)), (8, 8)); pygame.display.flip()
+        seen, ms = time.perf_counter(), None
+        while wait and wait[0][0] <= change:                                   # the first frame made after this key change
+            c, t, k = wait.popleft(); skipped = bool(wait) and wait[0][0] <= change          # changed again before a chunk could use it
+            if not skipped: ms = (seen - t) * 1000; delay.append(ms)
+            keylog.write(json.dumps(dict(change=c, keys=[int(v) for v in k], pressed_s=round(t - t0, 4), shown_s=round(seen - t0, 4), ms=round((seen - t) * 1000, 1), frame=shown - 1, skipped=skipped)) + "\n"); lost += skipped
+        tel.log_frame(704, 1280, input_delays_ms=[] if ms is None else [ms], extra=dict(recalled=old, answers_change=change))
+        if G.get("record") == "1": film.append((f, pose))
+        if TEST and shown % 40 == 0: shots.append(f[::2, ::2])
+    th.join(30 if log["error"] else None)                                                                  # nothing may still be drawing or storing when we save
+    while FIXED and frames: f, _, pose, old = frames.popleft(); film.append((f, pose)); shown += 1
+    el = time.perf_counter() - t0; summary = tel.close(); keylog.close(); pygame.quit(); d = np.array(delay or [0]); mk, rs, rc = np.array(log["make"][5:]) * 1000 * 4 * n, np.array(log["rest"][5:]) * 1000 * 4 * n, np.array(log["recalled"][5:], bool)
+    res = dict(mode=MODE, street=str(street.relative_to(ROOT)) if street.is_relative_to(ROOT) else str(street), people=crowd, fps_shown=round(shown / el, 2), times_dry=late, seconds_dry=round(dry, 2), key_changes=len(delay), key_changes_skipped=lost, key_ms_mean=round(d.mean()), key_ms_worst=round(d.max()),
+               chunk_ms_recalled=round(float(np.median(mk[rc]))) if rc.any() else None, chunk_ms_new=round(float(np.median(mk[~rc]))) if (~rc).any() else None, store_ms=round(float(np.median(rs))), recalled=round(float(rc.mean()), 2),
+               pictures=len(world.film.frames) if MODE == "walk" else None, waiting=len(view.w.wait) if MODE == "walk" else None, doors=log["doors"], zones=log["zones"], end=[round(float(v), 2) for v in me.p.pos], peak_gib=round(torch.cuda.max_memory_allocated() / 2**30, 1), error=repr(log["error"]) if log["error"] else None)
+    if save and not log["error"]:
+        while view.rest(1): pass
+        t = time.perf_counter(); save.parent.mkdir(parents=True, exist_ok=True); world.save(save, film=view.rec.film); res["save_s"] = round(time.perf_counter() - t, 1); print(f"saved to {save}")
+    (RUN / "run.json").write_text(json.dumps(dict(args=G, result=res, telemetry=summary), indent=2)); print(json.dumps(res)); print(RUN)
     if shots:
         from PIL import Image
-        q = len(shots) // 4 * 4; Image.fromarray(np.vstack([np.hstack(shots[i:i + 4]) for i in range(0, q, 4)])).save(ROOT / f"live/out/play_{n}_{'draw' if draw else 'keep'}.jpg", quality=88)
+        columns = min(4, len(shots))
+        q = len(shots) // columns * columns
+        Image.fromarray(np.vstack([np.hstack(shots[i:i + columns]) for i in range(0, q, columns)])).save(RUN / "sheet.jpg", quality=88)
+if film:
+    from eval.capture import Capture
+    Capture(RUN.name, np.stack([f for f, _ in film]), np.stack([p for _, p in film]).astype(float), hint.frames[0].K.cpu().numpy().astype(float), FPS).save(RUN)
+if log["error"]: raise SystemExit(1)

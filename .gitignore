@@ -11,3 +11,5 @@ __pycache__/
 *.pyc
 .gpu.lock
 .env*
+# rebuilt from the reference clips by eval/fetch_reference.py and eval/validate.py (1 GB)
+eval/reference/*.npz

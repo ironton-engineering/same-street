@@ -112,6 +112,14 @@ class TAE(nn.Module):
         z = ((_run(self.encoder, x, self._enc).float() - self.mean.float()) / self.std.float())
         return self._fix(z).transpose(0, 1)[None]
 
+    def follow(self, last: torch.Tensor, lead: torch.Tensor):
+        """Pick up after frames this encoder never saw, such as ones drawn from noise. The decoder carries on undisturbed.
+
+        last: the last 5 frames shown, f32 0..1. lead: the pictures at the next 3 poses, as `ahead` in `encode`.
+        """
+        self._enc, self._enc_first, self._last = {}, True, None
+        self.encode(last, lead)
+
     def encode_still(self, rgb: torch.Tensor, moving: bool) -> torch.Tensor:
         """One picture H W 3 -> one latent: as the first of a clip, or (`moving`) as a later one of a clip that stands still."""
         self.reset()

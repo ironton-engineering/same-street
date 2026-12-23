@@ -1043,11 +1043,13 @@ class ContextRouter:
         pitch: float = 0.0,
         action_intent: str = "",
         active_edits: list[dict[str, Any]] | None = None,
+        room_id: int | None = -1,  # -1 for spatial queries, None for a player outdoors
     ) -> dict[str, Any]:
         """Resolve exact spatial context, zone_id, directional prompt_sides (`left`/`ahead`/`right`/`up`),
         static `prompt` (no people/moving traffic), and `prompt_live` (with pedestrians, diners, traffic)."""
         x, y, z = float(pos_xyz[0]), float(pos_xyz[1]), float(pos_xyz[2])
-        intent_low = action_intent.lower().strip()
+        # A text query can describe a new space. A player must physically enter it.
+        intent_low = action_intent.lower().strip() if room_id == -1 else ""
 
         if z < -1.4 or any(k in intent_low for k in ("sewer", "manhole", "underground", "cellar", "basement", "drain", "tunnel")):
             anchor = self.register_emergent_zone(
@@ -1079,9 +1081,15 @@ class ContextRouter:
             )
             return self._format_output(anchor, active_edits, pos_xyz=[x, y, z], yaw=yaw, pitch=pitch)
 
+        if room_id not in (-1, None):
+            room = next(a for a in self.anchors if a.zone_id == room_id)
+            return self._format_output(room, active_edits, pos_xyz=[x, y, z], yaw=yaw, pitch=pitch)
+
         best: SemanticAnchor | None = None
         best_score = float("inf")
         for a in self.anchors:
+            if room_id is None and a.kind == "interior":
+                continue
             dz = abs(z - a.center_xyz[2])
             if a.kind in ("subterranean", "elevated") and dz > 2.2:
                 continue

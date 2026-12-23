@@ -6,8 +6,7 @@ Zero pre-built 3D environment required: walls, floors, furniture, stairs, and un
 Includes a strict Mirror/Glass/Dynamic-Actor Collision Firewall:
 - Rejects dynamic actors (pedestrians/vehicles), low-confidence pixels, sharp depth discontinuities,
   and normal-vs-depth geometric disagreements (where mirrors/glass punch false depth holes).
-- Uses multi-view log-odds occupancy + free-space ray carving so single-frame monocular glitches
-  never create phantom walls, while real surfaces solidify rapidly.
+- Supports a second-view check before video depth can add collision geometry.
 - Supports localized InteractiveEdit volumes (doors, manhole covers, hatches) that carve open
   passages when open and block cleanly when closed, persisting across save/reload.
 """
@@ -15,6 +14,7 @@ Includes a strict Mirror/Glass/Dynamic-Actor Collision Firewall:
 from __future__ import annotations
 
 import math
+from collections import deque
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -69,6 +69,8 @@ class SparseOccupancyField:
         # (ix, iy, iz) -> [log_odds, hit_count, nx_sum, ny_sum, nz_sum, z_sum]
         self._voxels: dict[tuple[int, int, int], list[float]] = {}
         self.edits: list[InteractiveEdit] = []
+        # Unconfirmed video evidence expires and is never saved as solid geometry.
+        self._recent = deque(maxlen=4)
         self._next_edit_id = 1
         self._epoch = 1
 
@@ -99,10 +101,10 @@ class SparseOccupancyField:
         open_state: bool = True,
         caption: str = "",
     ) -> InteractiveEdit:
-        # Reuse existing nearby edit of same kind if within 1.2m
+        # Use stable IDs. Nearby locked and open doors must not share an edit.
         cx, cy, cz = center
         for ed in self.edits:
-            if ed.kind == kind and math.dist(ed.center, center) < 1.2:
+            if ed.kind == kind and ed.name == name:
                 self._epoch += 1
                 ed.state = "open" if open_state else "closed"
                 ed.open_angle = 1.60 if open_state else 0.0
@@ -142,6 +144,8 @@ class SparseOccupancyField:
         max_depth: float = 12.0,
         min_confidence: float = 0.40,
         carve_freespace: bool = True,
+        require_confirmation: bool = False,
+        view_group: Any = None,
     ) -> dict[str, int]:
         """Fuse a single neural metric depth frame into the emergent sparse voxel field.
 
@@ -231,6 +235,20 @@ class SparseOccupancyField:
         vcoords = np.floor(valid_pts * inv).astype(np.int64)
         bias = np.int64(1 << 20)
         codes = ((vcoords[:, 0] + bias) << 42) | ((vcoords[:, 1] + bias) << 21) | (vcoords[:, 2] + bias)
+        if require_confirmation:
+            # Correlated pixels in one picture are one observation. Require a
+            # second camera centre at least one voxel away in the same context.
+            carve_freespace = False
+            visible = np.unique(codes)
+            support = np.zeros(len(codes), dtype=bool)
+            for group, origin, previous in self._recent:
+                if group == view_group and math.dist(origin, cam_o) >= self.voxel_size:
+                    support |= np.isin(codes, previous)
+            self._recent.append((view_group, cam_o.copy(), visible))
+            if not support.any():
+                return {"accepted_pts": 0, "updated_voxels": 0, "carved_voxels": 0}
+            codes, vcoords = codes[support], vcoords[support]
+            valid_pts, valid_n, valid_c = valid_pts[support], valid_n[support], valid_c[support]
         _, first_idx, inv_idx = np.unique(codes, return_index=True, return_inverse=True)
         uniq_coords = vcoords[first_idx]
         w_sum = np.bincount(inv_idx, weights=0.75 * valid_c)
@@ -242,9 +260,13 @@ class SparseOccupancyField:
 
         voxels = self._voxels
         max_lo = self.max_log_odds
+        updated = 0
         for ui in range(len(uniq_coords)):
             key = (int(uniq_coords[ui, 0]), int(uniq_coords[ui, 1]), int(uniq_coords[ui, 2]))
             cell = voxels.get(key)
+            if require_confirmation and cell is not None and cell[0] >= self.occ_threshold:
+                continue  # New video cannot change an established wall into a floor or vice versa.
+            updated += 1
             if cell is None:
                 voxels[key] = [
                     min(max_lo, float(w_sum[ui])),
@@ -261,7 +283,6 @@ class SparseOccupancyField:
                 cell[3] += float(ny_sum[ui])
                 cell[4] += float(nz_sum[ui])
                 cell[5] += float(z_sum[ui])
-        updated = int(len(valid_pts))
 
         # Sparse free-space carving along a subsampled set of rays to clear stale/transient obstacles
         carved = 0

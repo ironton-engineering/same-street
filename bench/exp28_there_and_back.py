@@ -21,7 +21,7 @@ T = 5 + 8 * ((len(path) - 5) // 8); R = LiveRenderer(chunk=2, window=8, sink=2, 
 def walk(W, poses):
     R.begin(); o, info, i = [], [], 0
     while i < len(poses):
-        m = 8 - (3 if i == 0 else 0); torch.cuda.synchronize(); t = time.perf_counter(); f, s = W.step(poses[i:i + m]); torch.cuda.synchronize(); s["ms"] = (time.perf_counter() - t) * 1000; o.append(f.cpu()); info += [s] * m; i += m
+        m = 8 - (3 if i == 0 else 0); torch.cuda.synchronize(); t = time.perf_counter(); f, s = W.step(poses[i:i + m], (list(poses[i + m:i + m + 3]) + [poses[-1]] * 3)[:3]); torch.cuda.synchronize(); s["ms"] = (time.perf_counter() - t) * 1000; o.append(f.cpu()); info += [s] * m; i += m
     return torch.cat(o), info
 with gpu_lock(), torch.no_grad():
     R.set_prompt(scene + " Unedited documentary video, first-person walking view."); R.to_gpu(); L = Lifter(); net = lpips.LPIPS(net="alex", verbose=False).cuda(); pr = lambda x: x.cuda().permute(2, 0, 1)[None].float() / 127.5 - 1; d = lambda a, b: float(net(pr(a), pr(b)))
@@ -30,6 +30,9 @@ with gpu_lock(), torch.no_grad():
         ix = [i for i in range(T) if tag[i] == name]; print(f"{name}: {len(ix)} frames, recalled {np.mean([info[i]['recalled'] for i in ix]):.2f}, passes {np.mean([info[i]['passes'] for i in ix]):.1f}, median {np.median([info[i]['ms'] for i in ix]):.0f} ms per 8", flush=True)
     s0, s1 = tag.index("out"), tag.index("out2"); at = [int(n * q) for q in (.05, .25, .5, .75, .95) if s1 + int(n * q) < T]
     print("out vs out2, same poses, after turning round and coming back: LPIPS " + " ".join(f"{far * a / n:.0f}m {d(o[s0 + a], o[s1 + a]):.2f}" for a in at) + f"; home vs start {d(o[20], o[tag.index('home') + 40]):.2f}")
+    small = o[:, ::4, ::4].short(); mv = (small[1:] - small[:-1]).abs().float().mean((1, 2, 3)).numpy()
+    for name in ("out", "out2"):
+        ix = np.array([i for i in range(T - 1) if tag[i] == name]); print(f"{name}: change from the frame before, by place in the chunk: " + " ".join(f"{np.median(mv[ix[(ix + 1 - 5) % 8 == k]]):.1f}" for k in range(8)))
     rec.film.save(out / "film"); film = Film.load(out / "film"); rec2 = Recall(hint, L, hint.frames[0].K); rec2.film = film; cold = []
     for a in at:
         x, inf = walk(Walker(R, rec2, scene), [path[s0 + a]] * 13); cold.append(x[-1])

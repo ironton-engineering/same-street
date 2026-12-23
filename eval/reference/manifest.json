@@ -1,42 +1,48 @@
 {
  "sources": {
   "bristol": {
-   "url": "https://upload.wikimedia.org/wikipedia/commons/c/ca/Walking_in_BRISTOL_-_UK_-_4K_60fps_%28UHD%29.webm?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/transcoded/c/ca/Walking_in_BRISTOL_-_UK_-_4K_60fps_%28UHD%29.webm/Walking_in_BRISTOL_-_UK_-_4K_60fps_%28UHD%29.webm.1080p.vp9.webm",
+   "version": "1080p.vp9.webm",
    "page": "https://commons.wikimedia.org/wiki/File:Walking_in_BRISTOL_-_UK_-_4K_60fps_(UHD).webm",
    "seconds": 3360.181,
    "license": "CC BY 3.0",
    "author": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.youtube.com/channel/UClODDXeUIz1-FaKyN8dsNrA\">POPtravel</a>"
   },
   "dubai_rigga": {
-   "url": "https://upload.wikimedia.org/wikipedia/commons/0/00/Dubai_4K_Al_Rigga_Streets_Walking_Tour_2026_-_Deira_Dubai_Daytime_Walk.webm?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/transcoded/0/00/Dubai_4K_Al_Rigga_Streets_Walking_Tour_2026_-_Deira_Dubai_Daytime_Walk.webm/Dubai_4K_Al_Rigga_Streets_Walking_Tour_2026_-_Deira_Dubai_Daytime_Walk.webm.1080p.vp9.webm",
+   "version": "1080p.vp9.webm",
    "page": "https://commons.wikimedia.org/wiki/File:Dubai_4K_Al_Rigga_Streets_Walking_Tour_2026_-_Deira_Dubai_Daytime_Walk.webm",
    "seconds": 1610.008,
    "license": "CC BY 4.0",
    "author": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.youtube.com/@TravelExplorer98\">Travel Explorer</a>"
   },
   "dubai_naif": {
-   "url": "https://upload.wikimedia.org/wikipedia/commons/8/85/Dubai_4K_Naif_Deira_%26_Gold_Souk_Day_Walking_Tour_2026_Old_Dubai.webm?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/transcoded/8/85/Dubai_4K_Naif_Deira_%26_Gold_Souk_Day_Walking_Tour_2026_Old_Dubai.webm/Dubai_4K_Naif_Deira_%26_Gold_Souk_Day_Walking_Tour_2026_Old_Dubai.webm.1080p.vp9.webm",
+   "version": "1080p.vp9.webm",
    "page": "https://commons.wikimedia.org/wiki/File:Dubai_4K_Naif_Deira_%26_Gold_Souk_Day_Walking_Tour_2026_Old_Dubai.webm",
    "seconds": 2249.768,
    "license": "CC BY 4.0",
    "author": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.youtube.com/@TravelExplorer98\">Travel Explorer</a>"
   },
   "kassel": {
-   "url": "https://upload.wikimedia.org/wikipedia/commons/0/0e/Walking_in_KASSEL%2C_Germany_%F0%9F%87%A9%F0%9F%87%AA_-_4K-00.22.00.000-00.44.00.000.webm?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/transcoded/0/0e/Walking_in_KASSEL%2C_Germany_%F0%9F%87%A9%F0%9F%87%AA_-_4K-00.22.00.000-00.44.00.000.webm/Walking_in_KASSEL%2C_Germany_%F0%9F%87%A9%F0%9F%87%AA_-_4K-00.22.00.000-00.44.00.000.webm.1080p.vp9.webm",
+   "version": "1080p.vp9.webm",
    "page": "https://commons.wikimedia.org/wiki/File:Walking_in_KASSEL,_Germany_%F0%9F%87%A9%F0%9F%87%AA_-_4K-00.22.00.000-00.44.00.000.webm",
    "seconds": 1321.357,
    "license": "CC BY 3.0",
    "author": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.youtube.com/@poptravelorg\">POPtravel</a>"
   },
   "eskisehir": {
-   "url": "https://upload.wikimedia.org/wikipedia/commons/a/ac/Eski%C5%9Fehir_Adalar_District_-_Turkey_Walking_Tour_October_2021_-_4k_UHD_60fps.webm?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/transcoded/a/ac/Eski%C5%9Fehir_Adalar_District_-_Turkey_Walking_Tour_October_2021_-_4k_UHD_60fps.webm/Eski%C5%9Fehir_Adalar_District_-_Turkey_Walking_Tour_October_2021_-_4k_UHD_60fps.webm.1080p.vp9.webm",
+   "version": "1080p.vp9.webm",
    "page": "https://commons.wikimedia.org/wiki/File:Eski%C5%9Fehir_Adalar_District_-_Turkey_Walking_Tour_October_2021_-_4k_UHD_60fps.webm",
    "seconds": 773.421,
    "license": "CC BY 3.0",
    "author": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.youtube.com/channel/UCS8DHJppvqF2lwzyCSEqlSA\">Walk or Bike in Cities</a>"
   },
   "shanghai": {
-   "url": "https://upload.wikimedia.org/wikipedia/commons/0/0c/Explore_Shanghai%27s_Iconic_Street-_Shanxi_South_Street_-_China_Walking_Tour_-_%E4%B8%8A%E6%B5%B7%EF%BD%9C%E9%99%95%E8%A5%BF%E5%8D%97%E8%B7%AF.webm?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/transcoded/0/0c/Explore_Shanghai%27s_Iconic_Street-_Shanxi_South_Street_-_China_Walking_Tour_-_%E4%B8%8A%E6%B5%B7%EF%BD%9C%E9%99%95%E8%A5%BF%E5%8D%97%E8%B7%AF.webm/Explore_Shanghai%27s_Iconic_Street-_Shanxi_South_Street_-_China_Walking_Tour_-_%E4%B8%8A%E6%B5%B7%EF%BD%9C%E9%99%95%E8%A5%BF%E5%8D%97%E8%B7%AF.webm.1080p.vp9.webm",
+   "version": "1080p.vp9.webm",
    "page": "https://commons.wikimedia.org/wiki/File:Explore_Shanghai%27s_Iconic_Street-_Shanxi_South_Street_-_China_Walking_Tour_-_%E4%B8%8A%E6%B5%B7%EF%BD%9C%E9%99%95%E8%A5%BF%E5%8D%97%E8%B7%AF.webm",
    "seconds": 2245.702,
    "license": "CC BY 3.0",
@@ -45,14 +51,124 @@
  },
  "clips": [
   {
-   "file": "bristol_00672.mp4",
+   "file": "bristol_00268.mp4",
    "source": "bristol",
-   "start": 672.0
+   "start": 268.8
   },
   {
-   "file": "bristol_01075.mp4",
+   "file": "bristol_01209.mp4",
    "source": "bristol",
-   "start": 1075.3
+   "start": 1209.7
+  },
+  {
+   "file": "bristol_02150.mp4",
+   "source": "bristol",
+   "start": 2150.5
+  },
+  {
+   "file": "bristol_03091.mp4",
+   "source": "bristol",
+   "start": 3091.4
+  },
+  {
+   "file": "dubai_rigga_00128.mp4",
+   "source": "dubai_rigga",
+   "start": 128.8
+  },
+  {
+   "file": "dubai_rigga_00579.mp4",
+   "source": "dubai_rigga",
+   "start": 579.6
+  },
+  {
+   "file": "dubai_rigga_01030.mp4",
+   "source": "dubai_rigga",
+   "start": 1030.4
+  },
+  {
+   "file": "dubai_rigga_01481.mp4",
+   "source": "dubai_rigga",
+   "start": 1481.2
+  },
+  {
+   "file": "dubai_naif_00179.mp4",
+   "source": "dubai_naif",
+   "start": 180.0
+  },
+  {
+   "file": "dubai_naif_00809.mp4",
+   "source": "dubai_naif",
+   "start": 809.9
+  },
+  {
+   "file": "dubai_naif_01439.mp4",
+   "source": "dubai_naif",
+   "start": 1439.9
+  },
+  {
+   "file": "dubai_naif_02069.mp4",
+   "source": "dubai_naif",
+   "start": 2069.8
+  },
+  {
+   "file": "kassel_00105.mp4",
+   "source": "kassel",
+   "start": 105.7
+  },
+  {
+   "file": "kassel_00475.mp4",
+   "source": "kassel",
+   "start": 475.7
+  },
+  {
+   "file": "kassel_00845.mp4",
+   "source": "kassel",
+   "start": 845.7
+  },
+  {
+   "file": "kassel_01215.mp4",
+   "source": "kassel",
+   "start": 1215.6
+  },
+  {
+   "file": "eskisehir_00061.mp4",
+   "source": "eskisehir",
+   "start": 61.9
+  },
+  {
+   "file": "eskisehir_00278.mp4",
+   "source": "eskisehir",
+   "start": 278.4
+  },
+  {
+   "file": "eskisehir_00494.mp4",
+   "source": "eskisehir",
+   "start": 495.0
+  },
+  {
+   "file": "eskisehir_00711.mp4",
+   "source": "eskisehir",
+   "start": 711.5
+  },
+  {
+   "file": "shanghai_00179.mp4",
+   "source": "shanghai",
+   "start": 179.7
+  },
+  {
+   "file": "shanghai_00808.mp4",
+   "source": "shanghai",
+   "start": 808.5
+  },
+  {
+   "file": "shanghai_01437.mp4",
+   "source": "shanghai",
+   "start": 1437.2
+  },
+  {
+   "file": "shanghai_02066.mp4",
+   "source": "shanghai",
+   "start": 2066.0
   }
  ]
 }

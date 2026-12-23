@@ -258,7 +258,7 @@ def _parse_enterable_buildings(
         # Check direct substring match against object zone slugs (excluding exterior streets)
         street_slugs = {s.slug for s in streets}
         cand_slugs = [z for z in object_zone_slugs if z not in street_slugs]
-        for cs in sorted(cand_slugs, key=len, reverse=True):
+        for cs in sorted(cand_slugs, key=lambda z: (-len(z), z)):
             words = cs.split("_")
             if all(w in low_t for w in words):
                 return cs
@@ -295,6 +295,11 @@ def _parse_enterable_buildings(
 
         is_nested = any(k in low for k in ("nested inside", "rear corner of", "rear of ", "interior door", "accessed through"))
         if is_nested and top_buildings:
+            # A nested title also contains the name of its parent shop.
+            for zone in sorted(object_zone_slugs):
+                if zone not in {b.main_room.slug for b in top_buildings} and zone.replace("_", " ") in title.lower():
+                    rslug = zone
+                    break
             n_room = RoomSpec(
                 slug=rslug,
                 name=clean_name,

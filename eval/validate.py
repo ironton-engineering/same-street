@@ -21,7 +21,12 @@ FOR = {"unreal": "stretch", "detail_off": "blur", "solid_px": "melt", "pops": "p
 
 
 def clips():
-    m = json.loads((REF / "manifest.json").read_text()); return [c for c in m["clips"] if not c.get("skip")]
+    """Real clips that decode in full. Anything else stops the run: a calibration built on an empty file looks just like a good one."""
+    from .fetch_reference import check
+    good = [c for c in json.loads((REF / "manifest.json").read_text())["clips"] if not c.get("skip")]
+    for c in good: check(REF / c["file"])
+    if len({c["source"] for c in good}) < 3 or len(good) < 9: raise SystemExit(f"only {len(good)} real clips from {len({c['source'] for c in good})} places; need 9 from 3")
+    return good
 
 
 def bank(per_clip=4, keep=90000):
