@@ -473,16 +473,17 @@ class Spots:
 
     @torch.no_grad()
     def along(self, pos, head, scene, seeds=(0, 1, 2), zone=None, allow_sky=True, sure: float = 0.35, passes: int = 1, fine: bool = False,
-              enough: float = 80.0, hide=None, words: str = "", inside=None, firm: float = 0.6, room: bool = False, fix=None) -> dict:
+              enough: float = 80.0, hide=None, words: str = "", inside=None, firm: float = 0.6, room: bool = False, fix=None, only=None) -> dict:
         """The next spot, painted from what memory shows there. The first try that still shows the same buildings is kept, or the best of them.
         sure: memory stretched more than this isn't shown at all. hide(points H W 3) -> bool: remembered things that must not stand here,
         such as a wall across a street that is known to be open. fine: enlarge the result, which takes most of the time.
         firm: whatever memory shows sharper than this, such as a shop front nearby, is held as it is and only blended in. room: it is indoors.
+        only: the zones whose memory is shown, else all of it.
         fix(picture) -> picture: a last change to the picture before it is enlarged and stored."""
         im, t0 = self.im, time.time()
         # a room is only moved up or down a little: called damaged, it would be painted full of rubble
         mend, tidy = (indoor(p) + words + scene if room else p + words + scene for p in ((TIDY, TIDY) if room else (MEND, TIDY)))
-        img, known, sky, good = surround(im.mem, pos, head, sure, allow_sky, hide, floor=pos[2] - im.eye, firm=firm)
+        img, known, sky, good = surround(im.mem, pos, head, sure, allow_sky, hide, zones=only, floor=pos[2] - im.eye, firm=firm)
         im.painter.encode([mend, tidy, ENLARGE])
         if allow_sky and not room:
             known = known & ~loose_pieces(known & ~sky)

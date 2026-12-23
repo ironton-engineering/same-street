@@ -1,6 +1,6 @@
 """A walkable block, made from a district's text and pictures. No district has code of its own.
 
-  neural/.venv/bin/python -m neural.block <spec folder> <out folder> [rooms|street|block|all|again] [first seed] [places to paint again, such as 20,24]
+  neural/.venv/bin/python -m neural.block <spec folder> <out folder> [rooms|street|block|all|again] [first seed] [places to paint again, such as 20,24, or 20x to leave it out for good]
 
 Every street starts from one fresh spot, from its own reference picture if there is one. The streets grow from there in steps of 7 to 8 m, and
 the places that lie furthest from anything fresh are painted last, so they are seen from two sides. Rooms stand behind the doors found
@@ -162,7 +162,9 @@ class Block:
         ways = {a.zone_id for a in self.streets}
         have = lambda p: any(math.dist(p, s["pos"][:2]) < 3.0 for s in self.placed if s["zone"] in ways)
         depth = {tuple(s["pos"][:2]): 0 for s in self.placed if s["zone"] in ways}
-        left = [s for s in self.stops() if not have(s[1]) and (only is None or only(s))]
+        gaps = self.out / "left_out.json"                                   # places that failed twice: their neighbours show that stretch
+        gaps = json.loads(gaps.read_text()) if gaps.exists() else []
+        left = [s for s in self.stops() if not have(s[1]) and (only is None or only(s)) and not any(math.dist(s[1], g) < 1 for g in gaps)]
         while left and steps:
             def key(s):                                                     # never over a gap: what lies one step from something painted comes first
                 near = min(depth, key=lambda q: math.dist(q, s[1]))
@@ -174,7 +176,8 @@ class Block:
             along = 0.0 if self.flat[i] else 90.0
             if have(p):                                                     # a place in front of a door stands here already
                 depth[p] = 1; continue
-            o = self.S.along((*p, EYE), along, self.text(zone, corner), seeds=range(self.seed, self.seed + 3), zone=zone, hide=self.in_a_street)
+            o = self.S.along((*p, EYE), along, self.text(zone, corner), seeds=range(self.seed, self.seed + 3), zone=zone, hide=self.in_a_street,
+                             only=None if corner else (zone,))              # two streets were painted apart: shown over each other, their houses become ruins
             if o["same"] < 60 and not corner:                              # another place altogether: its neighbours show this stretch better
                 self.say(f"street{i + 1} at {p}: only {o['same']:.0f}% the same, left out")
                 self.drop([o["spot"]]); continue
@@ -463,7 +466,11 @@ def main(spec, out, what="all", seed=0, drop=""):
             B.placed, B.doors = (json.loads((Path(out) / n).read_text()) for n in ("spots.json", "doors.json"))
             say(f"{len(B.placed)} spots and {len(B.doors)} doors already there")
         if drop:
-            use(first); B.drop([int(v) for v in drop.split(",")]); say(f"places {drop} taken out")
+            use(first)
+            gone, gaps = {int(v.rstrip("x")): v.endswith("x") for v in drop.split(",")}, Path(out) / "left_out.json"
+            old = json.loads(gaps.read_text()) if gaps.exists() else []
+            gaps.write_text(json.dumps(old + [s["pos"][:2] for s in B.placed if gone.get(s["spot"])]))
+            B.drop(list(gone)); say(f"places {drop} taken out")
         if what == "again":
             use(first); B.again(); return
         have = {(s["zone"], s["name"]) for s in B.placed}
