@@ -101,7 +101,7 @@ One GPU can run one job, so more agents mostly means a longer queue. On December
 
 | Time | World | Live | Tester | GPU minutes (World / Live / Tester) |
 | --- | --- | --- | --- | --- |
-| **00:00-00:30** Set up | Commit current work. Fix the one failing test (`test_audit_regressions`: `Memory.save` needs a `spot` field). Run `sprint/first_probe.py`: can one spot make a room, and Calder Bend? | Measure painter and renderer together in memory | Create the board. Check 575 W, free GPU, free disk. | 10 / 10 / 0 |
+| **00:00-00:30** Set up | Commit current work. Fix the one failing test (`test_audit_regressions`: `Memory.save` needs a `spot` field). Run `sprint/first_probe.py`: can one spot make a room, and Calder Bend? | Measure painter and renderer together in memory | Create the board. Check 400 W, free GPU, free disk. | 10 / 10 / 0 |
 | **00:30-02:45** One street, one shop | Shared depth. Chain of 2 steps each way. Shop and bathroom spots. | Load spots in the game. Indoors, use only the room's own pictures. Draw the open door. | Scripted walk route with checks. Finish the damage detector, 60 minutes at most. | 55 / 40 / 15 |
 | **02:45 Gate 1** | | | | |
 | **02:45-05:00** Whole block | 4 streets, 4 corners, café, laundry | Paint unplanned places while playing. Doors keep their state. No gaps when spots change. | 20 objects picked from the first visit. Return, reload and 5-minute checks. | 60 / 35 / 15 |
@@ -167,7 +167,7 @@ One long run covers most of them, so the clock is spent once.
 
 ## 6. the owner
 
-**Settled on December 22:** the owner finishes in ComfyUI, closes it and says go. From then on the sprint has the whole computer. The GPU limit goes to its default, 575 W. the owner tests whenever we ask.
+**Settled on December 22:** the owner finishes in ComfyUI, closes it and says go. From then on the sprint has the whole computer. The GPU limit went to its default, 575 W, and the card dropped out at 23:38, about 90 seconds into the first painting job. **From the restart on: 400 W.** the owner tests whenever we ask.
 
 | When | What |
 | --- | --- |
@@ -183,7 +183,7 @@ One long run covers most of them, so the clock is spent once.
 
 | Risk | What we do |
 | --- | --- |
-| The GPU drops out again | the owner chose 575 W. It dropped out twice at 500 W, so a load test runs before the first job. Commit often, save worlds to disk. If it drops: stop all GPU work and notify the owner, because a restart needs a person. After that restart, use 400 W, which has not dropped out. |
+| The GPU drops out again | It dropped at 575 W (23:38, first painting job, after passing the load test) and twice at 500 W. About 2 hours at 400 W had no fault, so 400 W it is. The PC sets 500 W when it boots, so `sprint/start_gpu.sh` must run before any GPU job. A watch looks for a dropout every 20 s. Commit often, save worlds to disk. If it drops: stop all GPU work and tell the owner, because a restart needs a person at the PC. |
 | Agents stop when their turn ends | Gate checks at fixed times, plus surprise checks in between (section 9). Idle threads get their next board row. |
 | Claude usage limit runs out | Can't be seen from here. Three threads instead of five. If it gets tight, Tester pauses between gates. |
 | Painter and renderer don't fit together in 32 GB | They peaked at 18.9 and 17.7 GB separately. Live measures this first. If they don't fit, the painter waits in system memory between spots. |
