@@ -1,4 +1,4 @@
-# Notes for Live (written 04:06, brought up to date 04:45, December 23)
+# Notes for Live (written 04:06, brought up to date 06:18, December 23)
 
 You are "Live". You own `live/`, `neural/film.py`, `world/` except `world/context_router.py`. Rules: `SPRINT.md`. Rows: 8, 12, 13, 16, 17, 20 in `sprint/BOARD.md`.
 Python: `neural/.venv/bin/python`. Processor only: `CUDA_VISIBLE_DEVICES=` and `PYTHONPATH=$PWD`. The card is shared through `.gpu.lock` (taken by the scripts themselves).
@@ -35,9 +35,17 @@ Python: `neural/.venv/bin/python`. Processor only: `CUDA_VISIBLE_DEVICES=` and `
 - `Recall._behind`: parts of a room its pictures leave open from here (40 to 60% of the view near the door) are taken from the room's own panorama. Before, they were a grey smear the model turned into walls and black holes.
 - Leaves have two faces; a door narrower than 0.75 of its height has one leaf.
 
+## Since 05:20
+- **Walls only from painted places.** Gate 2 at 05:09 failed: live pictures had grown 2,247 solid cells in the shop and the player was shut in. `EmergentWorld._may_grow`: nothing solid is added where painted places cover, nor where the body has been. Test: `tests/test_live_walls.py [run folder]`; with the walls of the failed run the pilot does not get out, with the new rule it does.
+- Gate 2 on `block2_live` (05:32): out of the shop, round the block, views the same, doors as left. Broken corners came from buildings stored as sky (World, fixed in `block4`).
+- **The reload part of that run crashed:** since 01:12 `memory.py` passes a place number that `Film.add` did not take, so no saved world could be loaded. Fixed 06:16. `tests/test_saved_film.py <save folder>` loads that real save on the processor (6 min): 784 painted and 975 walked pictures, doors as left, player walks. Not yet seen in a live run.
+- Sky: `live/heaven.py` puts clouds of the same sky where the shared dome is a smear, once per new world. Clouds move through an open door too. Pictures only, not walked yet.
+- `live/ready.sh` (copy, doors, check; processor) and `live/walk_ready.sh <block> <second district>` (Gate 2, then street to bathroom and out). Another district needs `spec.txt` in its folder; `spec=calder_bend live/ready.sh` writes it.
+- Never walk World's folders themselves, always the `_live` copies with their doors measured again.
+
 ## Next, in this order
-1. `live-gate2` (systemd unit, log `live/out/jobs/gate2.log`) waits for World's `coral`, then works on the copy `live/out/streets/coral_live` and runs the Tester's `plan=gate2`. Look at its report, fix.
-2. Row 13 again: `test=off grow=1`.
+1. `live-walks4` (log `live/out/jobs/walks4.log`): Gate 2 on `block4_live`, then `calder4_live`.
+2. Row 13 again, after Gate 2 passes: `test=off grow=1`.
 
 ## Known faults and what I think causes them
 - Blue rectangle in the sky (14, 15) and torn building looking back (11): the panorama ends of the third place in `exp36b` do not meet. World's commit d1b8ad9 closes the ring; a new street should not have it. The rectangle is a piece of the shared sky dome (`neural/sky.py`) written by another place.
