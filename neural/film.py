@@ -19,13 +19,64 @@ TURN = 2.0          # metres that a turn of one radian counts for
 NEAR, EMPTY = 0.05, 0.20    # share of the view that may be an invented thing in the player's face, or stand where there was only air
 
 
-class Film(Memory):
+class Paged(Memory):
+    """Memory that keeps only the pictures in use ready on the GPU (25 MB each). The rest wait in RAM (6 MB each)."""
+
+    def __init__(self, device: str = "cuda", hot: int = 48):
+        super().__init__(device)
+        self.hot, self._ready = hot, {}
+
+    def _warm(self, f: Keyframe) -> Keyframe:
+        """This picture, ready to draw. The one unused for longest makes room."""
+        if f.mesh is None:
+            f.rgb, f.depth = f.rgb.to(self.device), f.depth.to(self.device).float()
+            f.own = f.own.to(self.device)
+            f.mesh = self._mesh(f)
+            f.tex = torch.cat([f.rgb.permute(2, 0, 1).float() / 255, self._weight(f)[None]])[None].half()
+        self._ready.pop(id(f), None)
+        self._ready[id(f)] = f
+        while len(self._ready) > self.hot:
+            old = self._ready.pop(next(iter(self._ready)))
+            old.rgb, old.depth, old.own = old.rgb.cpu(), old.depth.half().cpu(), old.own.cpu()
+            old.mesh = old.tex = None
+        return f
+
+    def bytes(self) -> int:
+        return sum(t.numel() * t.element_size() for f in self._ready.values() for t in (f.rgb, f.depth, f.own, f.tex, *f.mesh))
+
+
+class Painted(Paged):
+    """The painted spots of a whole block. A spot is 28 pictures, and the nearest three are looked at together."""
+
+    def __init__(self, device: str = "cuda", hot: int = 112):
+        super().__init__(device, hot)
+
+    def add(self, *a, **k) -> int:
+        i = super().add(*a, **k)
+        if len(self._probe) == i:                   # while it is still on the GPU
+            self._probe.append(self._make_probe(self.frames[i]))
+        self._warm(self.frames[i])
+        return i
+
+    def _candidates(self, *a, **k) -> list[int]:
+        use = super()._candidates(*a, **k)
+        for i in use:
+            self._warm(self.frames[i])
+        return use
+
+    def seen_empty(self, pts, slack: float = 0.08, zones=None):
+        for f in self.frames:
+            if (zones is None or f.zone is None or f.zone in zones) and (self._only is None or f.spot == self._only):
+                self._warm(f)
+        return super().seen_empty(pts, slack, zones)
+
+
+class Film(Paged):
     """Memory whose pictures are taken nearest first instead of oldest first."""
 
     def __init__(self, device: str = "cuda", nearest: int = 3, hot: int = 48):
-        """hot: frames kept ready on the GPU (25 MB each). The rest wait in RAM (6 MB each)."""
-        super().__init__(device)
-        self.nearest, self.hot, self._ready, self._poses = nearest, hot, {}, torch.zeros(0, 4, 4, device=device)
+        super().__init__(device, hot)
+        self.nearest, self._poses = nearest, torch.zeros(0, 4, 4, device=device)
         self._sees: dict = {}       # (frame, door) -> could the frame show that door
 
     def add(self, rgb, depth, c2w, K, own=None, prompt="", state=None, zone=None, sky=False) -> int:
@@ -35,23 +86,7 @@ class Film(Memory):
         return i
 
     def _touch(self, i: int) -> Keyframe:
-        """Frame i, ready to draw. The one unused for longest makes room."""
-        f = self.frames[i]
-        if f.mesh is None:
-            f.rgb, f.depth = f.rgb.to(self.device), f.depth.to(self.device).float()
-            f.own = f.own.to(self.device)
-            f.mesh = self._mesh(f)
-            f.tex = torch.cat([f.rgb.permute(2, 0, 1).float() / 255, self._weight(f)[None]])[None].half()
-        self._ready.pop(i, None)
-        self._ready[i] = f
-        while len(self._ready) > self.hot:
-            old = self._ready.pop(next(iter(self._ready)))
-            old.rgb, old.depth, old.own = old.rgb.cpu(), old.depth.half().cpu(), old.own.cpu()
-            old.mesh = old.tex = None
-        return f
-
-    def bytes(self) -> int:
-        return sum(t.numel() * t.element_size() for f in self._ready.values() for t in (f.rgb, f.depth, f.own, f.tex, *f.mesh))
+        return self._warm(self.frames[i])
 
     def fits(self, i: int, state: dict | None, zones=None) -> tuple[bool, bool]:
         """(right place, right state). A door in the other position only matters to frames that could show it."""
@@ -119,13 +154,56 @@ class Film(Memory):
                        "known": torch.zeros(h, w, dtype=torch.bool, device=self.device), "sharp": torch.zeros(h, w, device=self.device)}
 
 
+class Door:
+    """A door as it is drawn: the opening in the wall, the leaf turned on its hinge, and the place behind it."""
+
+    SWING = 80.0        # degrees a leaf turns when it opens, always into the room
+
+    def __init__(self, d: dict, t, turn=None):
+        """d: one entry of EmergentWorld.doorways(). turn: id(pose) -> how far the leaf has turned, 0 shut to 1 open, while it moves."""
+        self.key, self.open, self.inside, self.zones, self.sky, self.turn = d["key"], d["open"], d["inside"], list(d["zones"]), d["sky"], turn or {}
+        a, b, _, top = (t(c) for c in d["leaf"])
+        self.p, self.w, self.h = a, float((b - a)[:2].norm()), float(top[2] - a[2])
+        self.u = torch.cat([(b - a)[:2] / self.w, a.new_zeros(1)])
+        n = torch.stack([self.u[1], -self.u[0], a.new_zeros(())])
+        self.n = n if float(n @ t([*d["into"], 0.0])) > 0 else -n       # into the room
+
+    def _hit(self, eye, rays, u, n):
+        """Where each ray meets the upright rectangle that starts at the hinge and runs along u: depth, across 0..1, up 0..1, is it on it."""
+        den = rays @ n
+        k = ((self.p - eye) @ n) / torch.where(den.abs() < 1e-5, 1e-5, den)
+        x = eye + rays * k.clamp(-1e4, 1e4)[..., None] - self.p
+        s, v = (x @ u) / self.w, x[..., 2] / self.h
+        return k, s, v, (k > 0.01) & (s >= 0) & (s <= 1) & (v >= 0) & (v <= 1)
+
+    def depth(self, eye) -> float:
+        """Metres from the door's plane, positive in the room."""
+        return float((eye - self.p) @ self.n)
+
+    def before(self, eye, side: float = 0.0) -> bool:
+        s = float((eye - self.p) @ self.u)
+        return -side <= s <= self.w + side
+
+    def gap(self, eye, rays):
+        return self._hit(eye, rays, self.u, self.n)
+
+    def leaf(self, eye, rays, turned: float):
+        a = np.radians(self.SWING * turned)
+        u = self.u * float(np.cos(a)) + self.n * float(np.sin(a))
+        return self._hit(eye, rays, u, torch.stack([u[1], -u[0], u.new_zeros(())]))
+
+    def turned(self, pose) -> float:
+        return self.turn.get(id(pose), 1.0 if self.open else 0.0)
+
+
 class Recall:
-    """hint: painted stations (Memory). film: what the player has seen."""
+    """hint: painted stations (Memory). film: what the player has seen. doors: those of the place the player is in, set by the game."""
 
     def __init__(self, hint: Memory, lifter, K, eye: float = 1.65, every: float = 0.3, nearest: int = 3):
         self.hint, self.lifter, self.K = hint, lifter, hint._t(K)
         self.film = Film(hint.device, nearest)
         self.eye, self.every, self.refused = eye, every, 0
+        self.doors, self._leaves = [], {}
         self.fov = float(2 * torch.rad2deg(torch.atan(self.K[0, 2] / self.K[0, 0])))
 
     @property
@@ -139,20 +217,123 @@ class Recall:
         self.hint.edits.update(f.edits)
         f.edits = self.hint.edits
 
+    # ------------------------------------------------------------ doors
+    def side(self, c2w, zones=None, allow_sky=True):
+        """Which place this pose stands in. `zones` counts for the end of a chunk, and the player may step through a door within it.
+        -> zones, sky, [(door, is the pose in the room, what is behind it, is there sky behind it)]"""
+        eye = self.hint._t(c2w)[:3, 3]
+        for d in self.doors:
+            if d.open and abs(d.depth(eye)) < 0.8 and d.before(eye) and (d.depth(eye) > 0) != d.inside:
+                return d.zones, d.sky, [(d, not d.inside, zones, allow_sky)]
+        return zones, allow_sky, [(d, d.inside, d.zones, d.sky) for d in self.doors]
+
+    def changed(self, c2w, state, zones, doors) -> list:
+        """Doors that stood differently in the finished frames this pose is recalled from, or are moving now."""
+        out = []
+        for d, *_ in doors:
+            now = (state or {}).get(d.key, "closed")
+            if d.turn or any(self.film.frames[i].state.get(d.key, "closed") != now for i in self.film.closest(c2w, state, zones)):
+                out.append(d)
+        return out
+
+    @torch.no_grad()
+    def _picture(self, d: Door):
+        """The shut door, cut out of the best stored picture of it. The player's own frames come first."""
+        if d.key in self._leaves:
+            return self._leaves[d.key]
+        H, W = 512, max(64, min(1024, int(512 * d.w / d.h)))
+        v, s = torch.meshgrid(1 - (torch.arange(H, device=self.hint.device) + 0.5) / H, (torch.arange(W, device=self.hint.device) + 0.5) / W, indexing="ij")
+        pts = d.p + d.u * d.w * s[..., None] + self.hint._t([0, 0, d.h]) * v[..., None]
+        few, best = pts[8::62, W // 12::W // 6].reshape(-1, 3), None
+        for mem in (self.film, self.hint):
+            use = [f for f in mem.frames if f.state.get(d.key, "closed") == "closed"]
+            if not use:
+                continue
+            C, K = torch.stack([f.c2w for f in use]), torch.stack([f.K for f in use])
+            c = torch.einsum("nij,npi->npj", C[:, :3, :3], few[None] - C[:, None, :3, 3])
+            z = c[..., 2].clamp(min=1e-3)
+            x, y = c[..., 0] / z * K[:, None, 0, 0] + K[:, None, 0, 2], c[..., 1] / z * K[:, None, 1, 1] + K[:, None, 1, 2]
+            fh, fw = use[0].depth.shape
+            seen = ((c[..., 2] > 0.3) & (x > 2) & (x < fw - 2) & (y > 2) & (y < fh - 2)).float().mean(1)
+            face = torch.nn.functional.normalize(C[:, :3, 3] - pts.mean((0, 1)), dim=-1) @ d.n
+            score = seen ** 3 * (K[:, 0, 0] * d.h / z.mean(1) / 400).clamp(max=1) * face.abs().clamp(0, 1)
+            for i in score.argsort(descending=True)[:6].tolist():
+                if float(score[i]) < 0.02:
+                    break
+                f = mem._warm(use[i]) if isinstance(mem, Paged) else use[i]
+                q = (pts - f.c2w[:3, 3]) @ f.c2w[:3, :3]
+                g = torch.stack([(q[..., 0] / q[..., 2].clamp(min=1e-3) * f.K[0, 0] + f.K[0, 2]) / fw, (q[..., 1] / q[..., 2].clamp(min=1e-3) * f.K[1, 1] + f.K[1, 2]) / fh], -1) * 2 - 1
+                look = lambda m, how: torch.nn.functional.grid_sample(m[None], g[None], mode=how, align_corners=False)[0]
+                near = look(torch.stack([torch.nan_to_num(f.depth, posinf=1e4), f.own.float()]), "nearest")
+                ok = (near[0] > q[..., 2] * 0.85) & (near[1] > 0.5) & (g.abs().amax(-1) < 1) & (q[..., 2] > 0.3)      # nothing stands in front, and it was his to show
+                val = float(score[i]) * float(ok.float().mean()) ** 2
+                if best is None or val > best[0]:
+                    best = (val, fill_holes(look(f.rgb.permute(2, 0, 1).float() / 255, "bilinear").permute(1, 2, 0), ok), float(ok.float().mean()))
+            if best is not None and best[0] > 0.15:
+                break
+        self._leaves[d.key] = None if best is None or best[2] < 0.3 else best[1]
+        return self._leaves[d.key]
+
+    @torch.no_grad()
+    def touched(self, c2w, h, w, doors) -> torch.Tensor | None:
+        """The part of the view that looks different once these doors have moved."""
+        if not doors:
+            return None
+        c = self.hint._t(c2w)
+        rays, out = pixel_rays(self.K, h, w) @ c[:3, :3].T, torch.zeros(h, w, dtype=torch.bool, device=self.hint.device)
+        for d in doors:
+            out |= d.gap(c[:3, 3], rays)[3]
+            if d.depth(c[:3, 3]) > 0:
+                out |= d.leaf(c[:3, 3], rays, 1.0)[3]
+        return _dilate(out, 12)
+
+    @torch.no_grad()
+    def painted(self, c2w, h, w, state=None, allow_sky=True, zones=None, doors=(), limit: int = 24) -> dict:
+        """The painted pictures of this place, and through each open door only what lies behind it."""
+        b = self.hint.render(c2w, self.K, h, w, state, limit=limit, allow_sky=allow_sky, zones=zones)
+        if not any(d.turned(c2w) > 0 for d, *_ in doors):
+            return b
+        c = self.hint._t(c2w)
+        eye, rays = c[:3, 3], pixel_rays(self.K, h, w) @ c[:3, :3].T
+        mix = lambda m, x, y: {k: torch.where(m[..., None] if v.dim() == 3 else m, x[k], v) for k, v in y.items()}
+        for d, inside, beyond, sky in doors:
+            turned = d.turned(c2w)
+            if turned == 0:
+                continue
+            k, _, _, gap = d.gap(eye, rays)
+            gap = gap & ~(b["known"] & (b["depth"] < k - 0.5))                   # something stands in front of the door
+            if bool(gap.any()):
+                r = self.hint.render(c2w, self.K, h, w, state, limit=limit, allow_sky=sky, zones=beyond)
+                r["known"] = r["known"] & ~(r["depth"] < k - 0.05)
+                b = mix(gap, r, b)
+            pic = self._picture(d)
+            if pic is None:
+                continue
+            z, s, v, on = d.leaf(eye, rays, turned)
+            on = on & (gap | inside) & ~(b["known"] & (b["depth"] < z - 0.05))
+            if bool(on.any()):
+                col = torch.nn.functional.grid_sample(pic.permute(2, 0, 1)[None], torch.stack([s * 2 - 1, 1 - v * 2], -1)[None], mode="bilinear", padding_mode="border", align_corners=False)[0].permute(1, 2, 0)
+                b = mix(on, {**b, "rgb": col, "depth": z, "known": on, "sharp": torch.ones_like(z)}, b)
+        return b
+
     @torch.no_grad()
     def guide(self, c2w, h=704, w=1280, state=None, allow_sky=True, zones=None, film=True, quick=False, hold=False) -> dict:
         """rgb with holes filled, `seen` = how well finished frames cover each pixel (0 never, 1 as sharp as the screen), depth.
         film=False: only the hint, for a place being drawn for the first time, so the model never copies its own slips. quick=True: finished frames only, no hint.
         hold=True, for a place being drawn for the first time: what the painted station shows sharply goes over the film, because
         the film there is only what the model made up a moment ago. `hold` in the result says how sharply (0 where it doesn't)."""
+        zones, allow_sky, doors = self.side(c2w, zones, allow_sky)
         a = self.film.recall(c2w, self.K, h, w, state, zones)
+        moved = self.touched(c2w, h, w, self.changed(c2w, state, zones, doors))
+        if moved is not None:                                           # a frame from before the door moved knows nothing about the doorway
+            a = {**a, "known": a["known"] & ~moved, "depth": torch.where(moved, torch.nan, a["depth"])}
         if not film:
             a = {**a, "known": torch.zeros_like(a["known"]), "depth": torch.full_like(a["depth"], torch.nan)}
         known = a["known"]
         rgb, depth = a["rgb"], torch.where(a["depth"] > SKY / 2, torch.inf, a["depth"])
         b = None
         if hold or (not (quick and film) and float(known.float().mean()) < 0.995):
-            b = self.hint.render(c2w, self.K, h, w, state, allow_sky=allow_sky, zones=zones)
+            b = self.painted(c2w, h, w, state, allow_sky, zones, doors)
             # a hairline between two pieces of the same frame is filled from its sides, not from a hint
             wide = _dilate(_erode(~known, 2), 3) & ~known
             take = wide & b["known"]
@@ -177,6 +358,9 @@ class Recall:
             rgb, depth = torch.where(over[..., None], b["rgb"], rgb), torch.where(over, b["depth"], depth)
             seen, known = torch.where(over, b["sharp"], seen), known | over
         rgb = fill_holes(rgb, known, depth).clamp(0, 1)
+        if moved is not None and not hold:
+            sure = self._sure(b) & ~(a["known"]) & moved if b is not None else torch.zeros_like(known)
+            return {"rgb": rgb, "seen": seen, "depth": depth, "known": known, "hold": torch.where(sure, b["sharp"], 0.0) if b is not None else torch.zeros_like(seen)}
         if hold:
             return {"rgb": rgb, "seen": seen, "depth": depth, "known": known, "hold": torch.where(over & torch.isfinite(b["depth"]), b["sharp"], 0.0)}
         return {"rgb": rgb, "seen": torch.where(a["known"], a["sharp"], 0.0), "depth": depth, "known": known}
@@ -188,7 +372,8 @@ class Recall:
     @torch.no_grad()
     def station(self, c2w, h=704, w=1280, state=None, allow_sky=True, zones=None) -> dict:
         """The painted station alone, for the frames between two guides."""
-        b = self.hint.render(c2w, self.K, h, w, state, limit=8, allow_sky=allow_sky, zones=zones)
+        zones, allow_sky, doors = self.side(c2w, zones, allow_sky)
+        b = self.painted(c2w, h, w, state, allow_sky, zones, doors, limit=8)
         return {"rgb": fill_holes(b["rgb"], b["known"], b["depth"]).clamp(0, 1), "depth": b["depth"], "hold": torch.where(self._sure(b) & torch.isfinite(b["depth"]), b["sharp"], 0.0)}
 
     def wanted(self, c2w, state=None, zone=None) -> bool:
@@ -286,7 +471,7 @@ class Walker:
     def known(self, poses, state=None, zones=None) -> float:
         """Distance from the worst of these poses to the nearest stored frame of the same place, doors as they are now."""
         film = self.rec.film
-        return float(max(film.distance(p, state, zones).min() for p in poses)) if film.frames else 99.0
+        return float(max(film.distance(p, state, self.rec.side(p, zones)[0]).min() for p in poses)) if film.frames else 99.0
 
     @torch.no_grad()
     def step(self, poses, ahead=None, state=None, zone=None, zones=None, allow_sky=True, later=False, over=None, tries: int = 2) -> tuple[torch.Tensor, dict]:
@@ -325,14 +510,16 @@ class Walker:
             if isinstance(pic, tuple):
                 pic, folk[k] = pic
             return pic
-        if far <= self.near:
+        # Known, but a door stands differently now or is moving: all of it is recalled except the doorway.
+        moved = 100 <= far <= 100 + self.near or far <= self.near and any(d.turn for d in self.rec.doors)
+        if far <= self.near or moved:
             # The encoder looks 3 frames ahead, so after the first chunk it never uses this chunk's first 3 pictures.
             at = list(poses) + ahead if first else list(poses[3:]) + ahead
-            g = [self.rec.guide(p, quick=True, **kw) for p in at]
+            g = [self.rec.guide(p, quick=not moved, **kw) for p in at]
             pics = torch.stack([paint(x, p, k) for k, (x, p) in enumerate(zip(g, at))])
             n = len(poses)
             if not first and self.last is not None:                     # coming from drawn frames: let the encoder catch up
-                lead = torch.stack([paint(self.rec.guide(p, quick=True, **kw), p) for p in poses[:3]])
+                lead = torch.stack([paint(self.rec.guide(p, quick=not moved, **kw), p) for p in poses[:3]])
                 R.tae.follow(self.last, lead)
             self.last = None
             z = R.tae.encode(pics[:n], pics[n:]) if first else R.tae.encode(torch.cat([pics[:3], pics[:5]]), pics[5:])
@@ -340,13 +527,21 @@ class Walker:
             level = levels(g[:n] if first else [g[0]] * 3 + g[:5], first, SURE)
             # A few unsure patches are not worth another pass over the whole picture.
             top = 0.625 if float((level > 0.5).float().mean()) > 0.05 else SURE
-            R.sig, level = [top], level.clamp(max=top)
+            R.sig, level = (list(NEW), level) if moved else ([top], level.clamp(max=top))
+            if moved:                                                   # what the painted pictures show in the doorway is only drawn over
+                t = torch.nn.functional.avg_pool2d(torch.stack([x.get("hold", torch.zeros_like(x["seen"])) for x in (g[:n] if first else [g[0]] * 3 + g[:5])])[:, None], 32)[:, 0]
+                t = torch.cat([t[:1], t[1:].unflatten(0, (-1, 4)).amin(1)]) if first else t.unflatten(0, (-1, 4)).amin(1)
+                level = torch.where(t > 0.7, level.clamp(max=SURE), torch.where(t > 0.4, level.clamp(max=0.625), level))
             if folk:                                                    # figures become people only from a high noise level
                 m = torch.stack([folk[k] for k in range(len(at))])[: n if first else 5].float()
                 m = torch.nn.functional.avg_pool2d(m[:, None], 32)[:, 0] > 0.1
                 m = torch.cat([m[:1], m[1:].unflatten(0, (-1, 4)).any(1)]) if first else torch.stack([m[:1].any(0), m[1:5].any(0)])
                 level = torch.where(m, PEOPLE, level)
-            return R.tae.decode(R.step(z, c, level)), {"recalled": True, "far": far, "passes": 1, "kept": 0}
+            f = R.tae.decode(R.step(z, c, level))
+            if not moved:
+                return f, {"recalled": True, "far": far, "passes": 1, "kept": 0}
+            self._keep([(k, g[k if first else k - 3]) for k in (range(0, n, 4) if first else range(3, n, 4))], f, poses, folk if first else {k + 3: m for k, m in folk.items()}, state, zone, zones, allow_sky, over)
+            return f, {"recalled": False, "far": far - 100 if far >= 100 else far, "passes": len(NEW), "kept": 0, "moved": True}
         n, at = len(poses), list(range(0, len(poses), 4) if first else range(3, len(poses), 4))
         g = [self.rec.guide(poses[k], hold=self.hold is not None, **kw) for k in at]
         R.sig, look = list(NEW), torch.stack([paint(x, poses[k], k) for x, k in zip(g, at)])
@@ -371,11 +566,18 @@ class Walker:
         else:
             f, held = R.draw(look, g[0]["rgb"] if first else None), 0.0
             self.last = f[-5:].float() / 255
-        own = lambda k: ~_dilate(folk[k], 16) if k in folk else None    # the model draws people a little wider than the figure
-        self.wait += [] if over and not folk else [
-            dict(rgb=f[k].clone(), c2w=np.array(poses[k], dtype=np.float32), g=x, state=dict(state or {}), zone=zone, own=own(k), zones=zones, indoors=not allow_sky)
-            for k, x in zip(at, g)]
+        self._keep(list(zip(at, g)), f, poses, folk, state, zone, zones, allow_sky, over)
         return f, {"recalled": False, "far": far, "passes": len(NEW), "kept": 0, "held": held}
+
+    def _keep(self, pairs, f, poses, folk, state, zone, zones, allow_sky, over):
+        """Line up finished frames for storing. Not those with a door still moving, nor those from the other side of the door just passed."""
+        if over and not folk:
+            return
+        for k, g in pairs:
+            if any(d.turn and d.turned(poses[k]) not in (0.0, 1.0) for d in self.rec.doors) or self.rec.side(poses[k], zones, allow_sky)[0] is not zones:
+                continue
+            own = ~_dilate(folk[k], 16) if k in folk else None          # the model draws people a little wider than the figure
+            self.wait.append(dict(rgb=f[k].clone(), c2w=np.array(poses[k], dtype=np.float32), g=g, state=dict(state or {}), zone=zone, own=own, zones=zones, indoors=not allow_sky))
 
     def settle(self, most: int = 99) -> int:
         """Store what is waiting, newest first. Call it when there is time to spare."""
