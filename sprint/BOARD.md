@@ -1,6 +1,6 @@
 # Board
 
-**Gate 1: fail (04:05), fallback applies; its route worked live at 04:30. Gate 2: fail (05:22), player trapped in the shop by walls that grew from live pictures. Second walk: return and doors hold, corners broken (buildings stored as sky), being fixed. **Picture freeze 06:45.** Café and laundry rooms at 08:45. New times and usage rules: `SPRINT.md`, start of section 4.** Order for rows 11 and 15: block, Calder Bend, café, laundry.
+**Gate 1: fail (04:05), fallback applies; its route worked live at 04:30. Gate 2: fail (05:22), player trapped in the shop by walls that grew from live pictures. Second walk: return and doors hold, corners broken (buildings stored as sky), being fixed. **Pictures frozen 06:53 (`rc1`), test run 1 runs until about 08:50.** Gate 3: Calder Bend passes live; the lap round the block is judged from test run 1. Café and laundry rooms at 08:45. New times and usage rules: `SPRINT.md`, start of section 4.** Order for rows 11 and 15: block, Calder Bend, café, laundry.
 
 **Proven so far: 0 of 17.** Closest: **P2** (20 of 20 things the same after leaving and coming back, checked by eye, `sprint/out/shop1/pictures/twenty_things.jpg`; all from one street corner, so it counts once shop things are in the list too), then P1, P3, C1 on the Gate 1 street, then P5, M1. The Tester updates this line.
 
