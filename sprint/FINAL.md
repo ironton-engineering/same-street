@@ -2,6 +2,8 @@
 
 **3 pass, 9 fail, 5 not tested**. Written 11:47.
 
+**Checked by eye (gatekeeper, 11:48):** three of the fails are the yardstick's fault, not the engine's. P2 and P4 fail because a passer-by stood in front of the trash can on one return; it is there on the next two visits, 20 of 20. P5 fails because a red car that was driving on the first visit is elsewhere after loading; the street is the same. By the wording of `GOAL.md` these three hold, which would make **6 pass, 6 fail, 5 not tested**. The verdicts below stay as measured; the owner of the goal decides.
+
 "Pass" means by the numbers. It is confirmed by eye only where the row says so. A "fail" by the numbers stays a fail here even where the eye disagrees; the row says so.
 
 | ID | Requirement | Verdict | Number | Evidence | Run and version |
@@ -36,3 +38,11 @@
 - Passers-by seen through the open shop door are cut in two at the waist, with road showing through ([return_hardware_shop.jpg](out/run2/walk/pictures/return_hardware_shop.jpg), 90 degrees).
 - The café floor is 0.41 m lower than the street, and in the shop the player climbs 0.43 m onto something near (-6.2, -2.5) ([events.jsonl](out/run2/walk/play/events.jsonl)).
 - The laundry's open door is bent like a ramp, the shop's door frame is bent, and there is a hard seam in the east street (seen by the gatekeeper, CHECKINS.md 10:26 and 11:20).
+
+## After the freeze: the new picture (`direct=1`), not part of the 17 verdicts
+
+Live on the card from 11:43 to 11:47, commit 526ea20, on a copy of the block: start, full circle, walk to the shop. 838 frames in 93.9 s, 8.9 a second (run 2: 10.8), longest pause 0.54 s, no error on the card. The painting itself is shown wherever it agrees with the model's frame; the model draws people, cars, water and everything the painting does not know. In turns the shreds are gone; walking up to the shop it is steadier, not much sharper.
+
+- Next to test run 2, the same views: [turn.mp4](out/new_picture/turn.mp4), [walk.mp4](out/new_picture/walk.mp4), stills [turn.jpg](out/new_picture/turn.jpg), [walk.jpg](out/new_picture/walk.jpg).
+- Not solved: jagged edges and small holes against the sky, bent fronts within 5 m, blur right at a door.
+- Never voted on, not tested over 60 minutes, not tested in the second district.
