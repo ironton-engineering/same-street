@@ -1,0 +1,231 @@
+"""One command: walk the real route in the real game, then say pass, fail or not tested for each of the 17 requirements, with pictures.
+
+  neural/.venv/bin/python tests/walk_game.py [plan=quick|route|full] [street=<folder>] [out=<folder>] [play.py options, e.g. people=6]
+  neural/.venv/bin/python tests/walk_game.py judge=<run folder>          judge a recorded run again
+
+quick  look round, 16 m out and back, shop, bathroom, the same again                      about 5 minutes
+route  the six steps of the walk test, café and laundry too, then a second process that loads the save      about 20 minutes
+full   route, back after 5 minutes away and after 30, keep going to minute 60, then the second process
+
+The player is tests/pilot.py. It uses keys, mouse and E in live/play.py, unchanged, in a process without a network.
+Every verdict comes from the frames that were shown, the doors as the game reports them, and the clock. "pass" from here means the
+numbers pass; it stays unconfirmed until someone has looked at the sheets. Anything this run did not do is "not tested", never "pass".
+"""
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]; sys.path.insert(0, str(ROOT))
+from eval.capture import apart  # noqa: E402
+from eval.metrics import DEV, LPIPS, card, flicker, revisit, rigid  # noqa: E402
+
+PLANS = {"quick": ("start,shop:first,straight:first:16,start:return,shop:return,start:again,doors:return", None),
+         "route": ("start,push,shop:first,block_rooms:first,start:return,shop:return,doors:return,block:return,start:last", "start:reload,shop:reload,doors:reload,block:reload"),
+         "full": ("start,push,shop:first,block_rooms:first,start:return,shop:return,doors:return,away:out:5,start:after5,shop:after5,doors:after5,away:out:30,start:after30,shop:after30,doors:after30,until:60,start:last", "start:reload,shop:reload,doors:reload,block:reload")}
+NAMES = dict(E1="generated, not assembled", E2="second district", P1="layout stays", P2="20 objects unchanged", P3="doors stay as left", P4="same after 5 and 30 minutes", P5="same after reload", C1="solid", C2="space adds up", C3="nothing melts or pops", C4="light agrees", R1="looks filmed", R2="quality does not drift", R3="feels alive", K1="playable", K2="continuous for 60 minutes", M1="offline")
+# A view counts as the same place if it stays under all three. Same place drawn twice by the engine (exp28c): 0.19, 6%, 5 px. Two different places: 0.71, 97%.
+SAME = dict(look=.35, gone=.20, moved_px=16.)
+
+
+# ------------------------------------------------------------------ play
+def play(out, plan, extra):
+    """Run the game with the scripted player. Kill it if the picture stops for 30 s."""
+    out.mkdir(parents=True, exist_ok=True); log = (out / "game.log").open("w"); t = time.time()
+    p = subprocess.Popen([sys.executable, str(ROOT / "tests/pilot.py"), str(out), plan, *extra], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, start_new_session=True); film, why = out / "frames.f64", "ended by itself"
+    while p.poll() is None:
+        time.sleep(2); done = (out / "events.jsonl").exists() and '"finished"' in (out / "events.jsonl").read_text()[-2000:]
+        if film.exists() and film.stat().st_size and time.time() - film.stat().st_mtime > (600 if done else 30):
+            why = "killed: no new frame for 30 s"
+            for s, wait in ((signal.SIGINT, 40), (signal.SIGKILL, 10)):
+                try: os.killpg(p.pid, s); p.wait(wait); break
+                except subprocess.TimeoutExpired: pass
+                except ProcessLookupError: break
+    (out / "process.json").write_text(json.dumps(dict(plan=plan, options=extra, code=p.returncode, end=why, seconds=round(time.time() - t), offline=True))); return p.returncode
+
+
+# ------------------------------------------------------------------ read a run back
+class Run:
+    def __init__(self, d):
+        self.d = Path(d); r = np.fromfile(self.d / "frames.f64"); r = r[:len(r) // 18 * 18].reshape(-1, 18); self.c2w, self.when, self.recalled = r[:, :16].reshape(-1, 4, 4), r[:, 16], r[:, 17]
+        self.events = [json.loads(l) for l in (self.d / "events.jsonl").read_text().splitlines()]; self.K = np.array(json.loads((self.d / "K.json").read_text())); self.info = json.loads((self.d / "process.json").read_text()) if (self.d / "process.json").exists() else {}
+        self.finished = any(e["what"] == "finished" for e in self.events); n = [e["frame"] for e in self.events]; self.n = len(self.c2w)
+        self.minute = lambda i: (self.when[min(i, self.n - 1)] - self.when[0]) / 60
+
+    def of(self, *what): return [e for e in self.events if e["what"] in what]
+
+    def pictures(self, wanted):
+        """{frame: picture}, in one pass over the video."""
+        wanted, got, cap, i = sorted({int(w) for w in wanted if 0 <= w < self.n}), {}, cv2.VideoCapture(str(self.d / "video.mp4")), 0
+        for w in wanted:
+            while i <= w:
+                if not cap.grab(): return got
+                i += 1
+            ok, f = cap.retrieve()
+            if ok: got[w] = cv2.cvtColor(f, cv2.COLOR_BGR2RGB)
+        return got
+
+
+def label(p, text, wide=480):
+    p = cv2.resize(p, (wide, wide * p.shape[0] // p.shape[1]), interpolation=cv2.INTER_AREA).copy(); cv2.rectangle(p, (0, 0), (wide, 20), (0, 0, 0), -1); cv2.putText(p, text, (5, 15), cv2.FONT_HERSHEY_SIMPLEX, .45, (255, 255, 255), 1, cv2.LINE_AA); return p
+
+
+def sheet(path, rows):
+    rows = [r for r in rows if r]
+    if not rows: return None
+    n = max(map(len, rows)); blank = np.zeros_like(rows[0][0]); cv2.imwrite(str(path), cv2.cvtColor(np.vstack([np.hstack(r + [blank] * (n - len(r))) for r in rows]), cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 88]); return str(path)
+
+
+def depths():
+    """Metres to everything in a shown frame, read by the depth model from that frame alone."""
+    import torch
+    from neural.lift import Lifter
+    with card(): lift = Lifter(DEV)
+    def read(p, fov):
+        with card(): return lift(torch.from_numpy(p.copy()), fov_x_deg=fov, quick=DEV == "cuda")["depth"].cpu().numpy()
+    return read
+
+
+# ------------------------------------------------------------------ judge
+class Judge:
+    depth = None
+
+    def __init__(self, out):
+        self.out = Path(out); self.runs = [Run(d) for d in (self.out / "play", self.out / "reload") if (d / "frames.f64").exists() and (d / "events.jsonl").exists() and (d / "K.json").exists()]; self.v, self.net = {k: ("not tested", "", []) for k in NAMES}, LPIPS(); self.pics = self.out / "pictures"; self.pics.mkdir(exist_ok=True)
+        if not self.runs or self.runs[0].n < 48: raise SystemExit(f"{self.out}: no recorded frames. Read {self.out}/play/game.log")
+        self.need = [set() for _ in self.runs]; self.first, self.later, self.missing = {}, [], []
+        for k, r in enumerate(self.runs):
+            for e in r.of("view"):
+                if e["last"] >= r.n: continue
+                self.need[k].add(e["last"]); key = (e["place"], e["heading"])
+                if key in self.first: self.later.append((key, e["visit"], k, e["last"]))
+                elif k == 0: self.first[key] = e["last"]
+            self.missing += [(e["place"], e["visit"]) for e in r.of("not_reached")]
+            for e in r.of("door_seen", "door_open_view"): self.need[k].add(e["last"])
+            for e in r.of("push"): self.need[k].add(e["first"] - 1)
+            self.need[k] |= set(range(0, r.n, max(24, r.n // 60)))
+        self.shot = [r.pictures(w) for r, w in zip(self.runs, self.need)]
+
+    def say(self, k, verdict, why, pics=()): self.v[k] = (verdict, why, [p for p in pics if p])
+
+    def compare(self):
+        """Every heading at every place, first visit against each later one, with a view of somewhere else as the yardstick."""
+        self.rows = []; A = self.shot[0]
+        for (place, h), visit, k, j in self.later:
+            i = self.first[place, h]; far, deg = apart(self.runs[0].c2w[i], self.runs[k].c2w[j]); a, b = A.get(i), self.shot[k].get(j)
+            if a is None or b is None: continue
+            r = dict(place=place, heading=h, visit=visit, run=k, frame_first=i, frame_later=j, apart_m=round(far, 3), apart_deg=round(deg, 2), minutes=round(self.runs[0].minute(i) if k else self.runs[0].minute(j) - self.runs[0].minute(i), 1))
+            if far > .05 or deg > .5: r["same"] = None
+            else: m = revisit(a, b, self.net); r.update({q: round(float(m[q]), 3) for q in SAME}); r["same"] = bool(all(not np.isfinite(m[q]) or m[q] <= SAME[q] for q in SAME))
+            self.rows.append(r)
+        other = [(self.first[p, h], self.first[p, (h + 180) % 360]) for p, h in self.first if h < 180 and (p, (h + 180) % 360) in self.first][:12]; self.elsewhere = {q: round(float(np.nanmean([revisit(A[i], A[j], self.net)[q] for i, j in other if i in A and j in A])), 3) for q in SAME} if other else {}
+        self.sheets = {}
+        for place in dict.fromkeys(p for p, _ in self.first):
+            rows = []
+            for h in range(0, 360, 45):
+                if (place, h) not in self.first or self.first[place, h] not in A: continue
+                rows.append([label(A[self.first[place, h]], f"{place} {h} deg, first visit")] + [label(self.shot[r["run"]][r["frame_later"]], f"{r['visit']}: look {r.get('look', '-')}, gone {r.get('gone', '-')}, moved {r.get('moved_px', '-')} px" + ("" if r["same"] else "  CHANGED" if r["same"] is False else "  other camera")) for r in self.rows if (r["place"], r["heading"]) == (place, h)])
+            self.sheets[place] = sheet(self.pics / f"return_{place}.jpg", rows)
+
+    def layout(self, visits):
+        """-> verdict, words, pictures for the visits asked for"""
+        r = [x for x in self.rows if x["visit"] in visits and x["same"] is not None]; miss = [p for p, v in self.missing if v in visits]; bad = [x for x in r if not x["same"]]
+        if not r and not miss: return "not tested", "no return visit in this run", []
+        words = f"{len(r) - len(bad)} of {len(r)} views the same" + (f"; worst: {', '.join('%s %d deg (gone %.0f%%)' % (x['place'], x['heading'], 100 * x['gone']) for x in sorted(bad, key=lambda x: -x['gone'])[:3])}" if bad else "") + (f"; could not reach {', '.join(sorted(set(miss)))}" if miss else "") + (f". A different place scores {self.elsewhere}" if self.elsewhere else "")
+        return ("fail" if bad or miss else "pass"), words, [self.sheets.get(p) for p in dict.fromkeys(x["place"] for x in r)]
+
+    def doors(self, visits):
+        e = [x for r in self.runs for x in r.of("door_state") if x["visit"] in visits]; bad = [x for x in e if x["left"] != x["now"]]
+        if not e: return "not tested", "no door was used and checked again"
+        return ("fail" if bad else "pass"), f"{len(e) - len(bad)} of {len(e)} doors as left" + (f"; wrong: {[(x['key'], x['left'], x['now']) for x in bad]}" if bad else "")
+
+    def open_door(self):
+        """An open door has to LOOK open: the same view just before and just after E must differ inside the door frame, and only there."""
+        rows, out = [], []
+        for k, r in enumerate(self.runs):
+            seen = None
+            for e in r.of("door_seen", "door_open_view"):
+                if e["what"] == "door_seen": seen = e; continue
+                a, b = self.shot[k].get(seen["last"]) if seen else None, self.shot[k].get(e["last"])
+                if a is None or b is None or seen["state"] == "open": continue
+                lo, hi = map(np.array, e["box"]); c = np.linalg.inv(r.c2w[e["last"]]); q = np.array([[x, y, z, 1] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]) @ c.T; q = q[q[:, 2] > .2]
+                if not len(q): continue
+                u, v = q[:, 0] / q[:, 2] * r.K[0, 0] + r.K[0, 2], q[:, 1] / q[:, 2] * r.K[1, 1] + r.K[1, 2]; h, w = a.shape[:2]; x0, x1, y0, y1 = int(np.clip(u.min(), 0, w - 65)), int(np.clip(u.max(), 65, w)), int(np.clip(v.min(), 0, h - 65)), int(np.clip(v.max(), 65, h))
+                box = lambda p: cv2.resize(p[y0:y1, x0:x1], (320, 512), interpolation=cv2.INTER_AREA); change = self.net(box(a), box(b)); out.append(dict(door=e["key"], into=e["into"], run=k, change=round(change, 3))); mark = lambda p: cv2.rectangle(p.copy(), (x0, y0), (x1, y1), (255, 0, 0), 3)
+                rows.append([label(mark(a), f"{e['into']} door before E"), label(mark(b), f"after E: change inside the frame {change:.2f}")])
+        return out, sheet(self.pics / "doors.jpg", rows)
+
+    def solid(self):
+        """Walking straight at things: did we get further than the picture showed free? Depth is read from the shown frame itself, not from the game's own walls."""
+        todo = [(k, a, b) for k, r in enumerate(self.runs) for a, b in zip(r.events, r.events[1:]) if a["what"] == "push" and b["what"] in ("pushed", "closed_door")]
+        if not todo: return self.say("C1", "not tested", "nothing was walked into")
+        rows, through, shut, depth = [], [], [], self.depth or depths()
+        for k, a, b in todo:
+            r, f = self.runs[k], a["first"] - 1; p = self.shot[k].get(f)
+            if p is None: continue
+            fov = float(np.degrees(2 * np.arctan(p.shape[1] / 2 / r.K[0, 0])))
+            d = depth(p, fov)
+            h, w = d.shape; yy, xx = np.mgrid[0:h, 0:w]; z = np.where(np.isfinite(d), d, 1e3); X, Y = (xx - r.K[0, 2]) / r.K[0, 0] * z, (yy - r.K[1, 2]) / r.K[1, 1] * z; body = (np.abs(X) < .25) & (Y > -.1) & (Y < 1.2)       # from the head to 45 cm above the ground
+            free = float(np.percentile(z[body], 5)) if body.sum() > 200 else np.inf; walked = b["walked_m"]; bad = walked > free + max(.35, .15 * free); (through if bad else rows).append((a, free, walked, p))
+            if b["what"] == "closed_door" and b["passed"]: shut.append(b["into"])
+        reached = sum(w > f - 1.2 for _, f, w, _ in rows); pic = sheet(self.pics / "walked_into.jpg", [[label(p, f"{a['place']}: free {f:.1f} m, walked {w:.1f} m" + ("  WENT THROUGH" if w > f + max(.35, .15 * f) else ""), 400) for a, f, w, p in (through + rows)[i:i + 4]] for i in range(0, len(through + rows), 4)])
+        n = len(through) + len(rows); words = f"{n} tries at walls, doors and furniture, {reached + len(through)} got close enough to touch; went through {len(through)}; closed doors passed: {shut or 'none'}"
+        self.say("C1", "fail" if through or shut else "pass" if reached >= 6 else "not tested", words, [pic])
+
+    def space(self):
+        loop = [e for r in self.runs for e in r.of("round_the_block")]
+        if not loop: return self.say("C2", "not tested", "the block was not walked")
+        home = [x for x in self.rows if x["place"] == "start" and x["visit"] == "return"]; same = bool(home) and all(x["same"] for x in home if x["same"] is not None); full = loop[0]["ok"] and loop[0]["corners_reached"] == loop[0]["of"]
+        self.say("C2", "fail" if not full or home and not same else "not tested", f"walked past {loop[0]['corners_reached']} of {loop[0]['of']} corners and street middles and {'got' if loop[0]['ok'] else 'did not get'} back; the start looks {'the same' if same else 'different' if home else 'unchecked'}. Whether rooms fit inside their buildings needs a look at the sheets", [self.sheets.get("start")])
+
+    def steady(self):
+        """Melting and popping in one-second pieces, spread over the run."""
+        r = self.runs[0]; minutes = r.minute(r.n - 1); starts = np.linspace(0, r.n - 40, int(np.clip(r.n // 480, 8, 40))).astype(int); got = r.pictures([i for s in starts for i in range(s, s + 25)]); rows = []
+        for s in starts:
+            f = [got[i] for i in range(s, s + 25) if i in got]
+            if len(f) < 25: continue
+            f = np.stack(f); w = [x["solid_px"] for x in rigid(f, r.c2w[s:s + 25], r.K) if np.isfinite(x["solid_px"])]; rows.append(dict(frame=int(s), minute=round(r.minute(s), 1), pops=round(100 * float(np.mean([x["pops"] for x in flicker(f, 3)])), 2), solid_px=round(float(np.mean(w)), 2) if w else None))
+        worst = sorted(rows, key=lambda x: -(x["pops"] + (x["solid_px"] or 0)))[:6]; pic = sheet(self.pics / "least_steady.jpg", [[label(got[x["frame"] + d], f"minute {x['minute']}, +{d} frames: pops {x['pops']}%, wobble {x['solid_px']} px") for d in (0, 12, 24)] for x in worst]); bad = [x for x in rows if x["pops"] > 3 or (x["solid_px"] or 0) > 3]
+        self.steps = rows; self.say("C3", "fail" if bad else "not tested", f"{len(bad)} of {len(rows)} one-second pieces melt or pop (over 3% popping, or surfaces over 3 px off a solid world). " + ("Broken-looking pictures that hold still are not caught here: look at the sheets" if minutes >= 30 else f"Only {minutes:.0f} of 30 minutes recorded"), [pic, self.timeline])
+
+    def judge(self):
+        r = self.runs[0]; minutes = r.minute(r.n - 1); gaps = np.diff(r.when); self.timeline = sheet(self.pics / "timeline.jpg", [[label(self.shot[0][i], f"minute {r.minute(i):.1f}", 320) for i in t[j:j + 6]] for t in [sorted(i for i in range(0, r.n, max(24, r.n // 60)) if i in self.shot[0])] for j in range(0, len(t), 6)])
+        self.compare(); self.say("P1", *self.layout({"return", "again", "last"}))
+        s, w = self.doors({"return"}); opened, pic = self.open_door(); shut = [x for x in opened if x["change"] < .25]; self.say("P3", "fail" if shut else s, w + (f"; {len(shut)} of {len(opened)} opened doors still look shut" if opened else "; no opened door was seen"), [pic])
+        for k, tags in (("P4", ("after5", "after30")), ("P5", ("reload",))):
+            a, b = self.layout(set(tags)), self.doors(set(tags)); away = {x["visit"] for x in self.rows}; both = [a[0], b[0]]; full = all(t in away for t in tags); self.say(k, "fail" if "fail" in both else "pass" if both == ["pass", "pass"] and full else "not tested", f"{a[1]}; {b[1]}", a[2])
+        if len(self.runs) < 2 and (self.out / "reload").exists(): self.say("P5", "fail", "the second process did not get as far as showing a picture: read reload/game.log")
+        self.solid(); self.space(); self.steady()
+        code = (ROOT / "live/play.py").read_text(); crowd = json.loads((max((ROOT / "live/out/runs").glob("*/run.json"), key=lambda p: p.stat().st_mtime)).read_text())["result"].get("people", 0) if list((ROOT / "live/out/runs").glob("*/run.json")) else 0
+        self.say("E1", "fail" if crowd and "avenue(" in code else "not tested", "people follow paths typed in by hand (live/actors.py avenue)" if crowd and "avenue(" in code else "needs a read of the code: nothing visible may be placed by hand")
+        hole = float(gaps.max()) if len(gaps) else 0.; crash = (r.info.get("code") or 0) != 0; self.say("K2", "fail" if crash or not r.finished or hole > 1 else "pass" if minutes >= 60 else "not tested", f"{minutes:.1f} of 60 minutes without a stop, longest pause {hole:.2f} s, {r.n / max(1e-6, 60 * minutes):.1f} frames/s" + (f"; the game ended early ({r.info.get('end')}, code {r.info.get('code')})" if crash or not r.finished else ""), [self.timeline])
+        six = {"start", "shop", "block_rooms", "doors"} <= {e["leg"].split(":")[0] for e in r.of("leg")} and len(self.runs) > 1 and all(q.finished for q in self.runs) and not self.missing; self.say("M1", "pass" if six and all(q.info.get("offline") for q in self.runs) else "not tested", "the game had no network at all" + ("" if six else ", but the full walk test was not completed"))
+        self.say("P2", "not tested", "needs the list of 20 objects (board row 14)"); self.say("E2", "not tested", "run this again with the second district"); self.say("C4", "not tested", "needs a reviewer"); self.say("R1", "not tested", "needs ten people"); self.say("R2", "not tested", "needs minute 1 and minute 60 in the same vote"); self.say("R3", "not tested", "needs a look at the video" if crowd else "nobody was on the street in this run", [self.timeline]); self.say("K1", "not tested", "needs a first-time player: this walk was scripted")
+        return self.write(minutes)
+
+    def write(self, minutes):
+        n = {s: sum(v[0] == s for v in self.v.values()) for s in ("pass", "fail", "not tested")}; r = self.runs[0]; rel = lambda p: os.path.relpath(p, self.out)
+        lines = [f"# Walk test: {self.out.name}", "", f"**{n['pass']} pass, {n['fail']} fail, {n['not tested']} not tested**, of 17. {minutes:.1f} minutes played, {r.n} frames. Plan: `{r.info.get('plan')}`. Options: `{' '.join(r.info.get('options', []))}`.", "", "A pass here is a pass by the numbers. It is not confirmed until someone has looked at the pictures.", "", "| ID | Requirement | Verdict | Why | Pictures |", "| --- | --- | --- | --- | --- |"]
+        lines += [f"| {k} | {NAMES[k]} | **{v}** | {why} | {' '.join(f'[{Path(p).stem}]({rel(p)})' for p in pics)} |" for k, (v, why, pics) in self.v.items()]; stuck = [e for q in self.runs for e in q.of("blocked", "no_door", "not_reached")]
+        lines += ["", "## Where the player got stuck", ""] + ([f"- minute {self.runs[0].minute(e['frame']):.1f}, at {e['pos']}: {e['what']} {e.get('name') or e.get('into') or e.get('place') or ''} {'%.1f m short' % e['short_by_m'] if 'short_by_m' in e else ''}" for e in stuck[:40]] or ["Nowhere."])
+        (self.out / "report.md").write_text("\n".join(lines) + "\n"); (self.out / "report.json").write_text(json.dumps(dict(verdicts={k: dict(verdict=v, why=w, pictures=[rel(p) for p in ps]) for k, (v, w, ps) in self.v.items()}, minutes=round(minutes, 2), frames=r.n, limits=SAME, elsewhere=self.elsewhere, views=self.rows, steady=self.steps, stuck=stuck), indent=1, default=float)); print("\n".join(lines)); print(self.out / "report.md"); return self.v
+
+
+def main(args):
+    g = dict(a.split("=", 1) for a in args)
+    if "judge" in g: return Judge(Path(g["judge"]).resolve()).judge()
+    name = g.pop("plan", "quick"); first, second = PLANS.get(name, (name, None)); street = Path(g.pop("street", ROOT / "live/out/streets/day")).resolve(); out = Path(g.pop("out", ROOT / f"sprint/out/{time.strftime('%m%d_%H%M')}_{street.name}_{name if name in PLANS else 'custom'}")).resolve(); extra = [f"street={street}", f"save={out / 'save'}", *(f"{k}={v}" for k, v in g.items())]
+    play(out / "play", first, extra + ["new=1"])
+    if second and (out / "save").exists(): (out / "reload").mkdir(exist_ok=True); (out / "reload/places_before.json").write_text((out / "play/places.json").read_text()); play(out / "reload", second, extra)
+    return Judge(out).judge()
+
+
+if __name__ == "__main__": main(sys.argv[1:])

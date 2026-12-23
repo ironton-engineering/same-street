@@ -1,0 +1,254 @@
+"""A player made of code: walks the real game with its own keys and mouse, and records what the game shows.
+
+  python tests/pilot.py <out folder> <plan> [play.py options ...]      run by tests/walk_game.py; nothing in live/ is changed for it
+
+It starts live/play.py as it is and stands in for the window: before every chunk it looks at where the player is, then presses keys,
+moves the mouse or presses E. It never sets a position. Every frame on screen goes to video.mp4, every camera to frames.f64,
+everything that happened to events.jsonl. The process cannot open a network connection (M1).
+"""
+from __future__ import annotations
+
+import ctypes
+import heapq
+import json
+import math
+import os
+import queue
+import runpy
+import struct
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+STEP = 8 / 24 * 1.4                 # metres walked in one chunk of 8 frames with the key held down
+wrap = lambda d: (d + 180) % 360 - 180
+
+
+def no_network():
+    """This process and its children get 'network unreachable' for every internet socket, for good. Needs no root."""
+    ins = [(0x20, 0, 0, 4), (0x15, 1, 0, 0xC000003E), (0x06, 0, 0, 0x7FFF0000), (0x20, 0, 0, 0), (0x15, 0, 4, 41), (0x20, 0, 0, 16), (0x15, 1, 0, 2), (0x15, 0, 1, 10), (0x06, 0, 0, 0x00050000 | 101), (0x06, 0, 0, 0x7FFF0000)]
+    code = ctypes.create_string_buffer(b"".join(struct.pack("HBBI", *i) for i in ins)); prog = struct.pack("HxxxxxxQ", len(ins), ctypes.addressof(code)); c = ctypes.CDLL(None, use_errno=True)
+    if c.prctl(38, 1, 0, 0, 0) or c.prctl(22, 2, ctypes.c_char_p(prog), 0, 0): raise OSError(ctypes.get_errno(), "could not close the network")
+    import socket
+    try: socket.socket(socket.AF_INET, socket.SOCK_STREAM); raise RuntimeError("the network is still open")
+    except OSError as e: assert e.errno == 101, e
+
+
+class Recorder:
+    """Frames to a video file while playing, without holding them in memory. What is on disk stays readable if the game is killed."""
+
+    def __init__(self, out, fps=24):
+        self.out, self.fps, self.n, self.proc, self.q, self.cams = out, fps, 0, None, queue.Queue(96), (out / "frames.f64").open("wb"); self.th = threading.Thread(target=self._write); self.th.start()
+
+    def _write(self):
+        while (f := self.q.get()) is not None:
+            if self.proc is None:
+                h, w = f.shape[:2]
+                self.proc = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(self.fps), "-i", "-", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p", "-g", "48", "-threads", "3", "-movflags", "+frag_keyframe+empty_moov", str(self.out / "video.mp4")], stdin=subprocess.PIPE)
+            self.proc.stdin.write(np.ascontiguousarray(f).tobytes())
+        if self.proc: self.proc.stdin.close(); self.proc.wait()
+
+    def add(self, f, pose, old):
+        """One row per frame: camera (16), clock, 1 recalled / 0 new / -1 unknown."""
+        self.q.put(f); self.cams.write(np.r_[np.asarray(pose, float).ravel(), time.time(), -1. if old is None else float(old)].tobytes()); self.n += 1
+        if self.n % 24 == 0: self.cams.flush()
+
+    def close(self): self.q.put(None); self.th.join(); self.cams.close()
+
+
+class Pilot:
+    """Decides the keys for the next chunk. A plan is a list of legs; each leg is a generator that yields (forward, degrees left, use E)."""
+
+    def __init__(self, me, out, plan, mouse, known=None):
+        self.me, self.w, self.p, self.out, self.mouse = me, me.w, me.p, out, mouse; self.log = (out / "events.jsonl").open("w"); self.made = 0; self.hands = (0, 0, 0, 0)
+        self.places = dict(known or {}); self.slug = {a.zone_id: a.slug for a in self.w.router.anchors}; self.zone = {a.slug: a.zone_id for a in self.w.router.anchors}; self.at = {a.slug: a.center_xyz for a in self.w.router.anchors}
+        self.left, self.plan, self.done, self.t0 = {}, self._run(plan), False, time.time()
+
+    # what the player knows
+    def xy(self): return np.array(self.p.pos[:2], float)
+    def yaw(self): return math.degrees(self.p.yaw)
+    def room(self): return self.slug.get(self.p.room_id, "street")
+    def say(self, what, **more): self.log.write(json.dumps(dict(what=what, frame=self.made, t=round(time.time() - self.t0, 2), pos=[round(float(v), 3) for v in self.p.pos], yaw=round(self.yaw() % 360, 2), room=self.room(), **more), default=str) + "\n"); self.log.flush()
+
+    def door(self, slug):
+        """The door that leads into this room, if the game has found one."""
+        return next((a for a in list(self.w.affordances.items.values()) if a.kind == "door" and a.target_room == self.zone[slug]), None)
+
+    # movement
+    def turn(self, yaw, most=15.):
+        while abs(d := wrap(yaw - self.yaw())) > .05: yield 0, float(np.clip(d, -most, most)), False
+
+    def hold(self, n):
+        for _ in range(n): yield 0, 0., False
+
+    def free(self, x, y, seen):
+        k = (round(x / .25), round(y / .25))
+        if k not in seen: nx, ny, hit = self.w.occupancy.resolve_horizontal_collision(k[0] * .25, k[1] * .25, self.p.pos[2], radius=self.p.radius + .04, height=self.p.height); seen[k] = not hit
+        return seen[k]
+
+    def route(self, goal, most=6000):
+        """Way to the goal around the walls the game knows so far (A* on a 25 cm grid). None if it is walled in."""
+        s, g, seen = tuple(np.round(self.xy() / .25).astype(int)), tuple(np.round(np.array(goal) / .25).astype(int)), {}
+        far = lambda a: math.hypot(a[0] - g[0], a[1] - g[1]); open_, cost, back = [(far(s), s)], {s: 0.}, {}
+        while open_ and len(cost) < most:
+            _, a = heapq.heappop(open_)
+            if a == g or far(a) < 1.5 and not self.free(g[0] * .25, g[1] * .25, seen):
+                path = [a]
+                while a in back: a = back[a]; path.append(a)
+                return [np.array(q) * .25 for q in path[::-1]][1:]
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    b = (a[0] + dx, a[1] + dy); c = cost[a] + math.hypot(dx, dy)
+                    if (dx or dy) and c < cost.get(b, 1e9) and self.free(b[0] * .25, b[1] * .25, seen): cost[b], back[b] = c, a; heapq.heappush(open_, (c + 1.2 * far(b), b))
+        return None
+
+    def go(self, goal, name="", limit=None, exact=True, direct=False):
+        """Walk to a point. True on arrival; False, with a line in the log, if the game will not let us."""
+        goal = np.array(goal[:2], float); start = time.time(); limit = limit or 25 + 4 * np.linalg.norm(goal - self.xy()) / 1.4; path, stuck, plans = None, 0, 0
+        while (d := np.linalg.norm(goal - self.xy())) > (.01 if exact else .5):
+            if time.time() - start > limit or plans > (4 if direct else 25): self.say("blocked", goal=goal.tolist(), name=name, short_by_m=round(float(d), 2)); return False
+            if d < .7: aim = goal
+            else:
+                if path is None or stuck > 1: path = [goal] if direct else self.route(goal) or [goal]; plans += 1; stuck = 0
+                while len(path) > 1 and np.linalg.norm(path[0] - self.xy()) < .6: path.pop(0)
+                aim = path[0] if np.linalg.norm(path[0] - self.xy()) > .1 else goal
+            v = aim - self.xy(); err = wrap(math.degrees(math.atan2(v[1], v[0])) - self.yaw()); near = np.linalg.norm(v)
+            if abs(err) > (30 if d > .7 else 3): yield 0, float(np.clip(err, -20, 20)), False; continue
+            was = self.xy(); yield min(1., near / STEP) if d < .7 else 1., float(np.clip(err, -20, 20)), False
+            moved = np.linalg.norm(self.xy() - was); stuck = stuck + 1 if moved < .3 * min(STEP, near) else 0
+            if d < .7 and stuck > 3: self.say("blocked", goal=goal.tolist(), name=name, short_by_m=round(float(np.linalg.norm(goal - self.xy())), 2)); return False
+        return True
+
+    # things to do at a place
+    def look_round(self, name, visit):
+        """Eight headings, a third of a second still at each, always the same ones: these frames are compared between visits."""
+        base = self.places.setdefault(name, dict(pos=self.xy().tolist(), yaw=round(self.yaw() % 360, 2), room=self.room()))
+        for k in range(8):
+            yield from self.turn(base["yaw"] + 45 * k); yield from self.hold(1); self.say("view", place=name, visit=visit, heading=45 * k, last=self.made + 7); yield from self.hold(1)
+        yield from self.turn(base["yaw"])
+
+    def back_to(self, name, visit):
+        ok = name in self.places and self.places[name]["room"] == self.room() and (yield from self.go(self.places[name]["pos"], name))
+        if ok: yield from self.look_round(name, visit)
+        else: self.say("not_reached", place=name, visit=visit)
+        return ok
+
+    def push(self, name, headings=8, seconds=2.5):
+        """Walk straight at whatever is there, all round. The judge compares how far we got with how far away the picture shows it."""
+        for k in range(headings):
+            home = self.xy(); yield from self.turn(self.places[name]["yaw"] + 360 / headings * k + 11); yield from self.hold(1); self.say("push", place=name, heading=round(self.yaw() % 360, 1), first=self.made)
+            for _ in range(int(seconds * 3)): yield 1., 0., False
+            self.say("pushed", place=name, walked_m=round(float(np.linalg.norm(self.xy() - home)), 3)); yield from self.go(home, name)
+
+    def through(self, slug, inward=True, close_after=False):
+        """Open a door with E if it is shut, walk through it, and shut it behind us if asked."""
+        a = self.door(slug)
+        if a is None: self.say("no_door", into=slug); return False
+        c, n = np.array(a.center[:2]), np.array(a.normal[:2]); n = n / max(np.linalg.norm(n), 1e-6); n = n if (self.xy() - c) @ n > 0 else -n; face = math.degrees(math.atan2(-n[1], -n[0])); before = self.room()
+        if not (yield from self.go(c + 1.4 * n, f"in front of {slug} door")): return False
+        yield from self.turn(face); yield from self.hold(1); self.say("door_seen", into=slug, state=a.state, key=a.state_key, box=[a.aabb_min, a.aabb_max], last=self.made + 7); yield from self.hold(1)
+        if a.state != "open":
+            if inward:
+                self.say("push", place=f"closed {slug} door", heading=round(face, 1), first=self.made); was = self.xy()
+                for _ in range(5): yield 1., 0., False
+                passed = (self.xy() - c) @ n < 0 or self.room() != before; self.say("closed_door", into=slug, key=a.state_key, passed=bool(passed), walked_m=round(float(np.linalg.norm(self.xy() - was)), 3)); yield from self.go(c + 1.4 * n); yield from self.turn(face)
+            for _ in range(3):
+                yield 0, 0., True; yield from self.hold(1)
+                if a.state == "open": break
+            self.left[a.state_key] = a.state; self.say("door_used", into=slug, key=a.state_key, state=a.state)
+            if a.state != "open": return False
+            yield from self.hold(2); self.say("door_open_view", into=slug, key=a.state_key, box=[a.aabb_min, a.aabb_max], last=self.made + 7); yield from self.hold(1)
+        yield from self.go(c - 1.6 * n, f"through {slug} door", exact=False, direct=True); ok = self.room() == slug if inward else self.room() != slug; self.say("entered" if inward else "left", room_wanted=slug, ok=bool(ok), now_in=self.room())
+        if ok and close_after:
+            yield from self.go(c - 1.4 * n); yield from self.turn(face + 180); yield 0, 0., True; yield from self.hold(1); self.left[a.state_key] = a.state; self.say("door_used", into=slug, key=a.state_key, state=a.state)
+        return ok
+
+    def visit(self, slug, visit, inner=None, push=False):
+        """In through the door, look round, the inner room as well with its door left open, and out, shutting the front door."""
+        if not (yield from self.through(slug)): self.say("not_reached", place=slug, visit=visit); return False
+        if slug in self.places: yield from self.back_to(slug, visit)
+        else: yield from self.go(self.xy() + 1.2 * np.array([math.cos(self.p.yaw), math.sin(self.p.yaw)]), slug, limit=8); yield from self.look_round(slug, visit)
+        if push: yield from self.push(slug, 4)
+        if inner:
+            for _ in range(15):
+                if self.door(inner): break
+                yield from self.hold(1)
+            if (yield from self.through(inner)):
+                if inner in self.places: yield from self.back_to(inner, visit)
+                else: yield from self.look_round(inner, visit)
+                yield from self.through(inner, inward=False)
+            else: self.say("not_reached", place=inner, visit=visit)
+        yield from self.through(slug, inward=False, close_after=True); return True
+
+    def doors_as_left(self, visit):
+        for k, v in self.left.items(): self.say("door_state", key=k, left=v, now=self.w.state.get(k), visit=visit)
+        yield from self.hold(1)
+
+    def around(self, visit, rooms=(), first=False):
+        """Once round the block and back from the other side. A corner we cannot reach is logged, not skipped quietly."""
+        pts = self.w.router.street_graph.waypoints_around_block(tuple(self.places["start"]["pos"])); names = ["start", "corner_sw", "west", "corner_nw", "north", "corner_ne", "east", "corner_se", "start"]; reached = 0
+        for n, q in list(zip(names, pts))[1:-1]:
+            ok = yield from self.go(q, n, exact=False); reached += ok; self.say("waypoint", name=n, ok=bool(ok))
+            if ok and first: yield from self.go(q, n, limit=6); yield from self.look_round(n, visit)
+            elif ok and n in self.places: yield from self.back_to(n, visit)
+            for slug, where in rooms:
+                if where == n: yield from self.visit(slug, visit)
+        ok = yield from self.go(self.places["start"]["pos"], "start"); self.say("round_the_block", ok=bool(ok), corners_reached=int(reached), of=7); return ok
+
+    def _run(self, plan):
+        yield from self.hold(2)
+        for leg in plan.split(","):
+            name, *arg = leg.split(":"); visit = arg[0] if arg else "first"; self.say("leg", leg=leg)
+            if name == "start": yield from (self.back_to("start", visit) if "start" in self.places else self.look_round("start", visit))
+            elif name == "push": yield from self.push("start")
+            elif name == "shop": yield from self.visit("hardware_shop", visit, inner="restroom", push=visit == "first")
+            elif name in ("block", "block_rooms"): yield from self.around(visit, (("cafe", "west"), ("laundry", "north")) if name == "block_rooms" else (), first=visit == "first")
+            elif name == "straight": yield from self.go(self.xy() + float(arg[1]) * np.array([math.cos(self.p.yaw), math.sin(self.p.yaw)]), "straight")
+            elif name == "doors": yield from self.doors_as_left(visit)
+            elif name == "until":                                   # keep going until this minute of play
+                while time.time() - self.t0 < 60 * float(arg[0]): yield from self.around("on")
+            elif name == "away":                                    # keep walking the block, out of sight of the start, until this many minutes have passed
+                until, laps = time.time() + 60 * float(arg[1]), 0
+                while time.time() < until: ok = yield from self.around(f"away{laps}"); laps += 1; yield from (self.hold(1) if ok else self.hold(24))
+                self.say("away_over", minutes=float(arg[1]), laps=laps)
+            else: raise ValueError(f"unknown leg {leg}")
+            (self.out / "places.json").write_text(json.dumps(dict(places=self.places, left=self.left), indent=1))
+        self.say("finished"); self.done = True
+
+    def ahead(self, original, frames, extra):
+        """Called by the game when it wants the next chunk."""
+        try: f, left, use = next(self.plan)
+        except StopIteration: f, left, use = 0, 0., False
+        self.hands = (float(f), 0, 0, 0); self.me.press(self.hands)
+        with self.me.lock: self.me.mouse = [-left / self.mouse, 0.]; self.me.use = bool(use)
+        self.made += frames; return original(frames, extra)
+
+
+def attach(out, plan):
+    """Stand in for the window, the keyboard and the mouse of live/play.py."""
+    os.environ["SDL_VIDEODRIVER"] = "dummy"
+    import pygame
+    rec, box = Recorder(out), {}; mode, flip = pygame.display.set_mode, pygame.display.flip; get = lambda fr, k: fr.f_locals.get(k, fr.f_globals.get(k))
+    def set_mode(*a, **k):
+        fr = sys._getframe(1); me = get(fr, "me"); f = out / "places_before.json"; known = json.loads(f.read_text()) if f.exists() else {}
+        pilot = box["pilot"] = Pilot(me, out, plan, get(fr, "MOUSE"), known.get("places")); pilot.left = known.get("left", {}); original = me.ahead; me.ahead = lambda frames, extra=0: pilot.ahead(original, frames, extra); box["quit"] = get(fr, "quit_")
+        (out / "K.json").write_text(json.dumps(np.asarray(get(fr, "hint").frames[0].K.cpu().numpy(), float).tolist())); return mode(*a, **k)
+    def flipped():
+        fr = sys._getframe(1); rec.add(get(fr, "f"), get(fr, "pose"), get(fr, "old")); flip()
+        if box["pilot"].done and rec.n >= box["pilot"].made - 24: box["quit"].set()
+    class Keys(dict):
+        def __missing__(self, k): return 0
+    pygame.display.set_mode, pygame.display.flip = set_mode, flipped; pygame.key.get_pressed = lambda: Keys({pygame.K_w: box["pilot"].hands[0]}); pygame.mouse.get_rel = lambda: (0, 0)
+    return rec
+
+
+if __name__ == "__main__":
+    out, plan = Path(sys.argv[1]).resolve(), sys.argv[2]; out.mkdir(parents=True, exist_ok=True); no_network(); os.environ["HF_HUB_OFFLINE"] = "1"
+    rec = attach(out, plan); sys.argv = [str(ROOT / "live/play.py"), *sys.argv[3:]]; sys.path.insert(0, str(ROOT))
+    try: runpy.run_path(sys.argv[0], run_name="__main__")
+    finally: rec.close()
