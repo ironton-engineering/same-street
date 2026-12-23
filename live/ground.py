@@ -45,6 +45,8 @@ class Ground:
         self.level = gaussian_filter(level, 3) / np.maximum(gaussian_filter(weight, 3), 1e-3)       # height of the floor, smooth
         self.room = distance_transform_edt(~self.solid) * CELL            # metres to the nearest thing in the way
         self.free = self.seen & (self.room > body + CELL / 2)
+        if getattr(field, "near", None) is not None:
+            self.free &= field.near.inside((np.stack(np.indices(size), -1).reshape(-1, 2) + self.lo + .5) * CELL).reshape(size)
 
     def cell(self, p): return tuple(int(v) for v in np.floor(np.asarray(p[:2]) / CELL).astype(int) - self.lo)
     def at(self, c): return (np.asarray(c) + self.lo + .5) * CELL

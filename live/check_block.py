@@ -2,6 +2,7 @@
 import sys, glob, json, math, types; from pathlib import Path; sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import numpy as np, torch
 from world.emergent import EmergentWorld
+from live.reach import limit
 from live.scout import Scout
 src, rooms, streets = sys.argv[1], "rooms" in sys.argv, "streets" in sys.argv; torch.set_num_threads(6)
 class K: pass
@@ -13,6 +14,7 @@ mem=types.SimpleNamespace(frames=fr, edits={}, render=lambda *a,**k: None, inval
 w=EmergentWorld.from_spec("specs/coral_mile",device="cpu",memory=mem); w.hydrate_from_memory(snap_player_to_first=True); w.WALK_SPEED=1.4; w.add_doors(json.load(open(src+"/doors.json")))
 for a in w.affordances.items.values(): print(a.state_key, np.round(a.center,2), np.round(a.normal,2), a.source_room, a.target_room, "leaf", np.round(a.leaf,2).tolist() if a.leaf else None)
 places=[(*q["pos"][:2], q["zone"]) for q in json.load(open(src+"/spots.json"))]
+held=limit(w, places)
 s=Scout(types.SimpleNamespace(w=w), places, rooms=rooms, streets=streets); path=[]; n=0
 print("start", np.round(w.player.pos,2), "yaw", round(math.degrees(w.player.yaw)))
 last=None
@@ -32,6 +34,8 @@ for a,(zone,fld) in zip(ax,((None,w.field()),(5,w.field(5)))):
     v=v*s_ ; hi=(v[:,2]>.4)&(v[:,2]<1.8); lo=(v[:,2]<.25)
     a.scatter(v[lo,0],v[lo,1],s=1,c="#cce5cc"); a.scatter(v[hi,0],v[hi,1],s=1,c="k"); a.plot(p[:,0],p[:,1],"r-",lw=1)
     for q in places: a.plot(q[0],q[1],"bo")
+    for r in held.values() if zone else ():
+        x,y=np.meshgrid(np.arange(-40,40,.1),np.arange(-40,40,.1)); a.contour(x,y,r.off(np.stack([x,y],-1))[0].reshape(x.shape),[0],colors="orange")
     for d in w.affordances.items.values(): l=np.array(d.leaf); a.plot(l[:2,0],l[:2,1],"m-",lw=3)
     a.set_aspect("equal"); a.set_title(str(zone))
 ax[0].set_xlim(-40,5); ax[0].set_ylim(-35,10); ax[1].set_xlim(-16,-4); ax[1].set_ylim(-8,6)

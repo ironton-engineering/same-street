@@ -54,6 +54,8 @@ class InteractiveEdit:
 class SparseOccupancyField:
     """Online multi-view sparse voxel hash map separating floors, walls/obstacles, and ceilings."""
 
+    near = None                 # live/reach.py: how far one gets from the spots this room was painted from
+
     def __init__(
         self,
         voxel_size: float = 0.14,
@@ -416,6 +418,8 @@ class SparseOccupancyField:
         inv = 1.0 / vs
         half = 0.5 * vs
         collided = False
+        if self.near is not None:                       # walls have the last word, so nobody is held inside one
+            px, py, collided = self.near.hold(px, py)
 
         for _ in range(iterations):
             step_hit = False

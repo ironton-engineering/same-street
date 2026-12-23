@@ -11,6 +11,7 @@ W A S D to walk, mouse or arrow keys to look, E to use a door, Esc to save and q
               test=out / again / door (fixed route, same cameras every time: out 7 m, turn, back, turn, out again; `again` starts where `out` ended and does the last three legs, for after a restart;
               `door` walks to the hardware store, opens it with E, goes in, looks round and comes out)
    grow=1 (places beyond what was painted are painted while you walk towards them, live/beyond.py)
+   room=N (metres one gets away from the spot a room was painted from, and to its doors, live/reach.py; 2, 0 = no limit)
    scout=1 (no window: the engine walks its own block and rooms, checks and remembers every frame, and saves; live/scout.py. scout=rooms or streets: only those)
    wind=N (0 = clouds and leaves stand still, 1 = a sea breeze, live/weather.py)
    true=0 (new places are no longer held to the painted colours)
@@ -31,6 +32,7 @@ from live.beyond import Beyond
 from live.car_shop import Shape
 from live.gpu import gpu_lock
 from live.lens import Lens, sway
+from live.reach import limit
 from live.render import LiveRenderer, encode_prompt
 from live.scout import Scout
 from live.sun import find as find_sun
@@ -263,6 +265,7 @@ with gpu_lock():
     if P is not None: P.load(); beyond = Beyond(world, hint, lifter, P, bare, hint.frames[0].K.cpu().numpy(), lambda s: print(s, flush=True))
     me = Player(world, None if MODE == "walk" else np.stack([f.c2w.cpu().numpy()[:2, 3] for f in hint.frames]))
     spots = beside("spots.json"); places = [(*q["pos"][:2], q["zone"]) for q in json.loads(spots.read_text())] if spots else [(*v[1:], v[0]) for v in {f.spot: (f.zone, *f.c2w[:2, 3].tolist()) for f in hint.frames}.values()]
+    if MODE == "walk" and float(G.get("room", 2)): limit(world, places, float(G.get("room", 2)), lambda s: print(s, flush=True))
     if SCOUT: quick = Scout(me, places, lambda s: print(s, flush=True), rooms=SCOUT != "streets", streets=SCOUT != "rooms"); me.scout = quick.run()
     if FIXED:
         me.route = list(ROUTE[G["test"]])
