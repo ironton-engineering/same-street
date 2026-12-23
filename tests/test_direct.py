@@ -56,6 +56,10 @@ for name, (kw, f, who) in cases.items():
 rec = Rec(); known = torch.ones(H, W, dtype=torch.bool); known[:, 300:308] = False; rec.kw = dict(known=known); r = run(Direct(rec), [pose()] * 4); assert near(r[3], paint(0), (slice(20, -20), slice(320, -20))) < 1
 line = float((r[3][20:-20, 300:308].float() - model[20:-20, 300:308].float()).abs().mean()); print(f"a gap of 8 pixels is filled from beside it, {line:.1f} from the model's frame"); assert line > 3
 
+# a frame that hangs 40 pixels behind in a turn: a person in it goes back to where the figure is, and the painting stays where it belongs
+d = Direct(Rec()); late = torch.roll(model, 40, 1); r = run(d, [pose()] * 4, late[None].expand(4, -1, -1, -1), people=lambda k, b: half(.8, torch.zeros(H, W))); inside = (slice(40, -40), slice(60, -60))
+print(f"40 pixels behind: pushed by {d.pushed}, {near(r[3], paint(0), beside):.2f} from the painting, {near(r[3], model, inner):.2f} from the model's frame at the person"); assert abs(d.pushed[0] - 40) < 2 and abs(d.pushed[1]) < 2 and near(r[3], paint(0), (slice(20, 60), slice(60, -60))) < 1.5 and near(r[3], model, inner) < 4
+
 # over to the next place: nothing jumps, and nobody goes to and fro at the border. Both places agree with the frame here, so only the fine things change
 base = PAINT[0] * 0 + gauss(PAINT[0].permute(2, 0, 1)[None], 12)[0].permute(1, 2, 0); PAINT[1] = (base + PAINT[1] - gauss(PAINT[1].permute(2, 0, 1)[None], 12)[0].permute(1, 2, 0)).clamp(0, 1); both = u8(base * TINT)[None].expand(4, -1, -1, -1)
 rec, way = Rec(), [pose(3.0 + .1 * k) for k in range(40)]; d = Direct(rec); out = torch.cat([run(d, way[i:i + 4], both) for i in range(0, 40, 4)])

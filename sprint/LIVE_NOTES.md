@@ -67,6 +67,13 @@ Python: `neural/.venv/bin/python`. Processor only: `CUDA_VISIBLE_DEVICES=` and `
 - Card, 4 minutes, saves nothing: `systemd-run --user --collect --same-dir --unit=detailwalk bash -c 'sprint/detail_walk.sh > live/out/jobs/detail/walk.log 2>&1'` (on a copy). To look for: flicker of the detail, detail on people, frame rate (`detail from the painting` in the profile).
 - `codec=full` (`live/codec.py`): the full Wan autoencoder in place of the small one. Written, never run, stopped at 10:37 by order. It reads the chunk's own 8 pictures and none ahead (`whole` in `neural/film.py`), unlike the small one. Time it for one chunk first: others report 10 frames/s for decoding alone on this card.
 
+## Since 11:00: what tears the shapes, and `direct=1`
+- The guide is far cleaner than the shown frame (`live/out/torn.jpg`, `live/torn.py`). The guide of a turn, only encoded and decoded by the small codec, without the video model, comes out in the same shreds (`live/out/codec_tears.jpg`: left guide, right decoded). So the small codec alone is enough to tear a turn. The bent foot of the cafe front is in the guide already.
+- Flat upright planes for the fronts (`live/flat.py`): not better, dropped. Nearest place only and holes at jumps: no gain either.
+- In turns the first three pictures of a chunk stand still while the camera turns (40, 80, 120 pixels behind in both turns looked at, `live/out/jobs/direct6/lag.py`), then the picture jumps. The small encoder never sees these three (`[3] * 3` in `Walker._step`). `codec=full` reads them, untested.
+- `direct=1` (`live/direct.py`, off by default): the painting itself is shown where it has the same shapes as the model's frame, both blurred; the frame stays for people, cars, water, wide holes and where neighbouring places contradict each other. A frame that hangs behind in a turn is pushed to its pose first. `tests/test_direct.py`, sheet `live/out/direct.jpg`. Processor only so far, people's outlines only on made-up pictures.
+- `sprint/detail_walk.sh` plays `direct=1` now, `OPTIONS="detail=1"` before it for the other one.
+
 ## Next, in this order
 1. Row 20, faults of test run 2.
 2. If the painted people are good in test run 2: delete `_capsule` and `Walker.pose` from `live/actors.py` (E1). `alive=.42` to `.7` sets how far the model may change them (default .55).

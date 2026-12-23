@@ -11,13 +11,14 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from live.detail import Detail, gauss, ramp, wide
+from live.detail import Detail, gauss, moved, ramp, wide
 from neural.film import _dilate, _erode
 from neural.memory import fill_holes, pixel_rays
 
 EDGE = 3.0              # blur of the borders between the two: about 8 pixels from one to the other
-COARSE = 10.0           # pixels: how far both are blurred to be compared
-AGREE = .115            # how far they may be apart then (0..1, mean of the colours, over some 40 pixels). Half of each would show everything twice, so it is one or the other
+COARSE, BROAD, ROUND = 8.0, 60.0, 32.0      # pixels: shapes between these two sizes are compared, in windows of the third
+ALIKE = (.42, .62)      # 1 = the same shapes, 0 = nothing in common: no painting, all painting
+APART = (.24, .16)      # and how far the colours may be apart (0..1, mean of the three)
 HOLE = 10               # pixels: half the width of a hole that is filled from the far side and not left to the model
 OVER = 14               # frames it takes to go over to the next painted place
 NEARER = 0.4            # metres the next place has to be nearer before that starts, or it would go to and fro
@@ -73,24 +74,25 @@ class Direct(Detail):
         elif far[near] < far[self.place] - NEARER and self.old is None:
             self.place, self.old = near, (self.place, 0)
         show = lambda s: b if s == near else self._from(s, p, b, state, z, sky)
-        if self.old is None:
-            return [(self.place, show(self.place), 1.0)]
+        if self.old is None:                                            # the model's guide comes from the nearest place at once: where only that one fits its frame, it is shown at once too
+            return [(self.place, show(self.place), 1.0)] + ([(near, b, .01)] if near != self.place else [])
         s, k = self.old; x = (k + 1) / (OVER + 1); x = x * x * (3 - 2 * x); self.old = (s, k + 1) if k + 1 < OVER else None
         return [(self.place, show(self.place), x), (s, show(s), 1 - x)] if s in far else [(self.place, show(self.place), 1.0)]
 
     # ------------------------------------------------------------ pictures
     @torch.no_grad()
     def __call__(self, frames, poses, state=None, zones=None, allow_sky=True, kept=None, people=None):
-        self.size, out = frames.shape[1:3], []
+        self.size, out = frames.shape[1:3], []; self.pushed = None
         for k, (f, p) in enumerate(zip(frames, poses)):
-            b = self.painting(p, state, zones, allow_sky, kept); who = None if people is None else people(k, b); y = 0.0; self.share.append(0.0)
+            b = self.painting(p, state, zones, allow_sky, kept); who = None if people is None else people(k, b); y = total = shown = 0.0
             x = f.permute(2, 0, 1)[None].float() / 255
             if who is not None:                                         # the model draws people a little wider than the figure
                 who = F.max_pool2d((who > 0)[None, None].float(), 25, 1, 12)
+            x, bare = self._catch_up(x, b)
             pics = self._pictures(p, b, state, zones, allow_sky); keep = {}
             for s, q, much in pics:
-                y = y + much * self.blend(x, q, p, s, who, much, keep)
-            self.last = keep
+                z, w = self.blend(x, q, p, s, who, keep, bare); much = much * w; y, total, shown = y + much * z, total + much, shown + much * w
+            y = torch.where(total > 1e-4, y / total.clamp(min=1e-4), x); self.last = keep; self.share.append(float((shown / total.clamp(min=1e-4)).mean()))
             out.append((y[0].clamp(0, 1) * 255 + .5).byte().permute(1, 2, 0))
         return torch.stack(out)
 
@@ -107,26 +109,56 @@ class Direct(Detail):
             rgb = self.air(rgb, torch.where(gap, torch.nan, b["depth"]), p, self.rec.K, self.when[id(p)]).clamp(0, 1)
         return rgb, ok.float() * fine
 
-    def blend(self, x, b, p, s, who, much, keep):
-        """The frame x (1 3 h w) with the painting b of place s in it."""
+    def _catch_up(self, x, b):
+        """In a turn the first frames of a chunk hang behind the camera, by up to 80 pixels: the small codec smears time as well. The whole frame is pushed to where the
+        painting for this very pose has the same shapes, if it clearly has. -> frame, what of it came from outside its border (None if nothing moved)"""
+        ok = (b["known"])[None, None].float(); y = torch.where(ok > 0, b["rgb"].permute(2, 0, 1)[None].float().nan_to_num(0), .5)
+        A, B = (F.avg_pool2d(t, 8) for t in (x, y)); m = F.avg_pool2d(ok, 8); h, w = m.shape[-2:]
+        A, B = ((t - gauss(t, 7.0)) * m for t in (A, B)); size = (h * 2, w * 2)
+        c = torch.fft.irfft2((torch.fft.rfft2(A, s=size) * torch.fft.rfft2(B, s=size).conj()).sum(1), s=size)[0] / (A.square().sum() * B.square().sum()).sqrt().clamp(min=1e-6)
+        V, U = 6, 24; near = torch.roll(c, (V, U), (0, 1))[:2 * V + 1, :2 * U + 1]; at = int(near.argmax()); v, u = at // (2 * U + 1), at % (2 * U + 1); best, here = float(near[v, u]), float(near[V, U])
+        if best < .35 or best < here + .08 or not (0 < v < 2 * V and 0 < u < 2 * U):
+            return x, None
+        peak = lambda l, m, r: float((l - r) / (2 * (l - 2 * m + r)).clamp(max=-1e-6)) if float(l - 2 * m + r) < 0 else 0.0
+        s = x.new_tensor([u - U + peak(near[v, u - 1], near[v, u], near[v, u + 1]), v - V + peak(near[v - 1, u], near[v, u], near[v + 1, u])]) * 8
+        flow = s.view(1, 2, 1, 1).expand(1, 2, *x.shape[-2:]); self.pushed = tuple(round(q, 1) for q in s.tolist())
+        return moved(x, flow, "bilinear"), self._beyond(x, s)
+
+    @staticmethod
+    def _beyond(x, s):
+        h, w = x.shape[-2:]; v, u = torch.meshgrid(torch.arange(h, device=x.device) + .5 + s[1], torch.arange(w, device=x.device) + .5 + s[0], indexing="ij")
+        return ((u < 2) | (u > w - 2) | (v < 2) | (v > h - 2))[None, None].float()
+
+    def blend(self, x, b, p, s, who, keep, bare=None):
+        """The frame x (1 3 h w) with the painting b of place s in it, and how much of it that is."""
         rgb, ok = self._whole(b, p); y, ok = rgb.permute(2, 0, 1)[None], ok[None, None]
         if who is not None:
             ok = ok * (1 - who)
-        a, c = wide(x, COARSE), wide(y, COARSE)
-        off = lambda l: wide((a - c * l.view(1, 3, 1, 1)).abs().mean(1, keepdim=True) * ok, 14) / wide(ok, 14).clamp(min=.05); light = self.light.get(s)
-        if light is None:                                               # a first guess from the whole picture, then only from what agrees
-            light = self._ratio(a, c, ok)
-            for _ in range(3): light = self._ratio(a, c, ok * (off(light) < AGREE))
-        w = ok * ramp(-off(light), -AGREE * 1.35, -AGREE * .65)
+        a, c = wide(x, COARSE), wide(y, COARSE); light = self.light.get(s)
+        if light is None:                                               # a first guess from the whole picture, then from what agrees
+            light = self._ratio(a, c, ok); light = self._ratio(a, c, self._agree(x, y, a, c, light, ok))
+        w = self._agree(x, y, a, c, light, ok)
         self.light[s] = light = torch.lerp(light, self._ratio(a, c, (w > .5).float(), light), .05)
+        if bare is not None: w = torch.maximum(w, bare * ok)              # beyond the frame's border there is only the painting
         w = wide(w, 6.0)
         # What a surface had a moment ago counts, so nothing flickers between the two
         z = torch.where(b["known"] & torch.isfinite(b["depth"]), b["depth"], 60.0)[None, None]; self.was = self.last.get(s); last = self._before(z, z[0, 0] > 0, p)
         if last is not None:
-            w = torch.where(last[1], last[0] + .2 * (w - last[0]), w)
+            w = torch.where(last[1] & (w > last[0] - .3), last[0] + .5 * (w - last[0]), w)          # but the model may change its mind from one chunk to the next: out at once
         keep[s] = w, p
-        w = gauss(ramp(w, .42, .58), EDGE); w = torch.minimum(w, gauss(-F.max_pool2d(-ok, 9, 1, 4), EDGE)); self.share[-1] += much * float(w.mean())
-        return x + w * ((y * light.view(1, 3, 1, 1)).clamp(0, 1) - x)
+        w = gauss(ramp(w, .42, .58), EDGE); w = torch.minimum(w, gauss(-F.max_pool2d(-ok, 9, 1, 4), EDGE))
+        y = y * light.view(1, 3, 1, 1)                                  # what is left between the two is broad, and goes over without a border: the seam would show on every even road
+        y = y + (wide((x - y) * w, 40.0, 8) / (wide(w, 40.0, 8) + .02)).clamp(-.15, .15)
+        return x + w * (y.clamp(0, 1) - x), w
+
+    @staticmethod
+    def _agree(x, y, a, c, light, ok):
+        """0..1: do the frame x and the painting y show the same shapes here? a, c: both blurred. Shreds are smaller than what is compared."""
+        l = light.view(1, 3, 1, 1); p, q = a - wide(x, BROAD, 8), (c - wide(y, BROAD, 8)) * l
+        near = lambda t: wide(t.sum(1, keepdim=True) * ok, ROUND, 8); even = 3 * .02 ** 2          # two even walls agree
+        same = (2 * near(p * q) + even) / (near(p * p) + near(q * q) + even)
+        off = wide((a - c * l).abs().mean(1, keepdim=True) * ok, 14) / wide(ok, 14).clamp(min=.05)
+        return ok * ramp(same, *ALIKE) * ramp(-off, -APART[0], -APART[1])
 
     @staticmethod
     def _ratio(a, c, m, else_=None):

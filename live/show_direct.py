@@ -30,4 +30,4 @@ for n in want:
     t, p = time.time(), poses[n]; w.player.pos[:] = p[:3, 3] - [0, 0, 1.65]; q = painted(cache, n); q["depth"] = q["depth"].float(); d.when = {id(p): log[n, 16] % 1000}
     r = d(torch.from_numpy(f[n])[None], [p], state=dict(w.state), zones=w.own_zone_ids(), kept={id(p): q})[0]; np.save(out / f"{n}.npy", r.numpy())
     light = {k: [round(float(q), 2) for q in v] for k, v in d.light.items()}; over = f", going over from {d.old[0]}" if d.old else ""
-    print(f"{n}: place {d.place}{over}, painting on {100 * d.share[-1]:.0f}%, model/painting {light}, {time.time() - t:.0f} s", flush=True)
+    print(f"{n}: place {d.place}{over}, painting on {100 * d.share[-1]:.0f}%, model/painting {light}, pushed {d.pushed}, {time.time() - t:.0f} s", flush=True)
