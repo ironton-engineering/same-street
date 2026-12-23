@@ -59,6 +59,7 @@ def watch(R, view, wait) -> Prof:
         for n in names.split():
             if hasattr(owner, n):
                 p.part(owner, n, ("walked pictures: " if owner is rec.film else "painted pictures: " if owner is hint else "") + n)
+    if getattr(view, "detail", None): p.part(view.detail, "one", "detail from the painting")
     if view.folk: p.part(view.folk, "over", "people and cars")
     if view.air: view.air = _Timed(view.air, p)
     if hasattr(rec.lifter, "model"): rec.lifter = _Timed(rec.lifter, p, "lifter")
