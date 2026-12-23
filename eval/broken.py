@@ -181,13 +181,14 @@ class Broken:
         """u8 H W 3 (16:9) -> percent of the picture that is broken, bool 44 80"""
         m = self.raw([pic])[0] > 0; return 100 * float(m.mean()), m
 
-    def pano(self, pic, tall=120.):
-        """u8 360 degree picture, `tall` degrees high -> percent of the sphere it shows that is broken, bool map in its own layout"""
+    def pano(self, pic, tall=120., seen=45.):
+        """u8 360 degree picture, `tall` degrees high -> percent broken of what a player can see (`seen` degrees up and down: the game stops
+        the view at 25, and half a picture is 19 more), bool map of the whole picture in its own layout"""
         h, w = pic.shape[:2]; gh, gw = 48, 48 * w // h; s, n = np.zeros((2, gh * gw)); top = tall / 2 - 19; views = [(y, p) for p in np.linspace(-top, top, 5) for y in range(0, 360, 40)]; got = self.raw([look(pic, y, p, tall)[0] for y, p in views])
         for (y, p), m in zip(views, got):
             _, lon, lat = look(None, y, p, tall, GH * 2, GW * 2); ok = np.abs(lat) < tall / 2 - .5; at = ((.5 - lat / tall) * gh).astype(int).clip(0, gh - 1) * gw + (lon % 360 / 360 * gw).astype(int) % gw
             v = cv2.resize(m, (GW * 2, GH * 2), interpolation=cv2.INTER_NEAREST); s += np.bincount(at[ok], v[ok], gh * gw); n += np.bincount(at[ok], minlength=gh * gw)
-        m = (s / np.maximum(n, 1) > 0).reshape(gh, gw); area = np.cos(np.radians((.5 - (np.arange(gh) + .5) / gh) * tall))[:, None] * (n.reshape(gh, gw) > 0)
+        m = (s / np.maximum(n, 1) > 0).reshape(gh, gw); lat = (.5 - (np.arange(gh) + .5) / gh) * tall; area = (np.cos(np.radians(lat)) * (np.abs(lat) < seen))[:, None] * (n.reshape(gh, gw) > 0)
         return 100 * float((m * area).sum() / area.sum()), m
 
 
@@ -211,14 +212,14 @@ def build(at=(0, 24, 48, 72, 96), seed=0):
     rng = np.random.default_rng(seed); films = json.loads((REF / "manifest.json").read_text()); films = films["clips"] if isinstance(films, dict) else films; X, Y, who = [], [], []
     base = [(c["source"], [f[i] for i in at]) for c in films for f in [read_video(REF / c["file"], 0, max(at) + 1)]]
     def put(p, y, src, kind): p, y = camera(p, y, rng); X.append(p); Y.append(y); who.append((src, kind))
-    with card(): lift = Lifter(DEV)
-    for src, fr in base:
-        with card():
+    with card():                                            # one short turn on the card, and nothing left on it afterwards
+        lift = Lifter(DEV)
+        for src, fr in base:
             for x in fr:
                 for _ in range(2):
                     t = torn(x, lift, rng)
                     if t is not None: put(*t, src, "torn")
-    del lift; torch.cuda.empty_cache()
+        del lift; torch.cuda.empty_cache()
     for src, fr in base:
         for i, x in enumerate(fr):
             other = fr[(i + 1 + rng.integers(len(fr) - 1)) % len(fr)]
@@ -236,25 +237,27 @@ def train():
     OUT.mkdir(parents=True, exist_ok=True); pics, Y, who = build(); src, kind = who.T; print({k: int((kind == k).sum()) for k in ("whole",) + FAULTS}, flush=True)
     sheet = [paint(p, y == 1, 480) for k in FAULTS for p, y in [(pics[i], Y[i].numpy()) for i in np.flatnonzero(kind == k)[[3, 40, 77, 101]]]]
     cv2.imwrite(str(OUT / "faults.jpg"), cv2.cvtColor(np.concatenate([np.concatenate(sheet[i:i + 4], 1) for i in range(0, len(sheet), 4)]), cv2.COLOR_RGB2BGR))
-    place = np.array([s.split("_")[0] for s in src]); places = sorted(set(place)); feat, rng, n = Features(), np.random.default_rng(1), 400
+    place = np.array([s.split("_")[0] for s in src]); places = sorted(set(place)); rng, n = np.random.default_rng(1), 400
     keep, X = [], []                                        # up to 400 judged patches of every picture, half of them broken where there are enough
     for y in Y.numpy().reshape(len(Y), -1): one, zero = (rng.permutation(np.flatnonzero(y == v)) for v in (1, 0)); one = one[:n // 2]; keep.append(np.sort(np.concatenate([one, zero[:n - len(one)]])))
-    for i in range(0, len(pics), 32):
-        with card(): f = feat(pics[i:i + 32]).flatten(1, 2); X += [f[j][torch.from_numpy(k).to(DEV)] for j, k in enumerate(keep[i:i + 32])]
-    X = torch.cat(X); y = torch.cat([Y[i].flatten()[torch.from_numpy(k)] for i, k in enumerate(keep)]).to(DEV); of = np.repeat(np.arange(len(Y)), [len(k) for k in keep]); pick = lambda m: torch.from_numpy(m[of]).to(DEV)
-    city, blind = {}, {}
-    for s in places:                                        # whole cities held out: this is the honest number
-        with card(): city[s] = fit(X, y, pick(place != s))
-    for k in FAULTS:                                        # a fault it was never shown, in cities it was never shown
-        for odd in (0, 1):
-            with card(): blind[k, odd] = fit(X, y, pick(~np.isin(place, places[odd::2]) & (kind != k)))
-    with card(): net = fit(X, y, pick(np.ones(len(Y), bool)), steps=900)
-    del X; torch.cuda.empty_cache(); P, Q = torch.zeros(Y.shape), torch.zeros(Y.shape)
-    for i in range(0, len(pics), 32):
-        with card(), torch.no_grad():
-            for j, f in enumerate(feat(pics[i:i + 32]), i):
-                P[j] = city[place[j]](f.float()).cpu()
-                if kind[j] != "whole": Q[j] = blind[kind[j], places.index(place[j]) % 2](f.float()).cpu()
+    with card():                                            # and one more for the features and the heads
+        feat = Features()
+        for i in range(0, len(pics), 32):
+            with card(): f = feat(pics[i:i + 32]).flatten(1, 2); X += [f[j][torch.from_numpy(k).to(DEV)] for j, k in enumerate(keep[i:i + 32])]
+        X = torch.cat(X); y = torch.cat([Y[i].flatten()[torch.from_numpy(k)] for i, k in enumerate(keep)]).to(DEV); of = np.repeat(np.arange(len(Y)), [len(k) for k in keep]); pick = lambda m: torch.from_numpy(m[of]).to(DEV)
+        city, blind = {}, {}
+        for s in places:                                        # whole cities held out: this is the honest number
+            with card(): city[s] = fit(X, y, pick(place != s))
+        for k in FAULTS:                                        # a fault it was never shown, in cities it was never shown
+            for odd in (0, 1):
+                with card(): blind[k, odd] = fit(X, y, pick(~np.isin(place, places[odd::2]) & (kind != k)))
+        with card(): net = fit(X, y, pick(np.ones(len(Y), bool)), steps=900)
+        del X; torch.cuda.empty_cache(); P, Q = torch.zeros(Y.shape), torch.zeros(Y.shape)
+        for i in range(0, len(pics), 32):
+            with card(), torch.no_grad():
+                for j, f in enumerate(feat(pics[i:i + 32]), i):
+                    P[j] = city[place[j]](f.float()).cpu()
+                    if kind[j] != "whole": Q[j] = blind[kind[j], places.index(place[j]) % 2](f.float()).cpu()
     whole, report = P[kind == "whole"].numpy(), {}; cut = float(np.quantile(whole, .99)); report["cut"] = cut; report["share_on_whole"] = {s: 100 * float((P[(kind == "whole") & (place == s)] > cut).float().mean()) for s in places}
     def row(P, k): a, b = P[kind == k][Y[kind == k] == 1].numpy(), P[kind == k][Y[kind == k] == 0].numpy(); return dict(found=100 * float((a > cut).mean()), false=100 * float((b > cut).mean()), auc=ranked(a, b))
     share = lambda P, k: [(100 * float((P[i] > cut).float().mean()), src[i]) for i in np.flatnonzero((kind == k) & ((Y == 1).float().mean((1, 2)).numpy() > .02 if k != "whole" else True))]; w = share(P, "whole")

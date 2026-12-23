@@ -28,7 +28,7 @@ cv2.setNumThreads(4); torch.set_num_threads(4)           # leave the rest of the
 
 @contextlib.contextmanager
 def card():
-    """The one-job-at-a-time lock, held only while a network runs."""
+    """The project's one-job-at-a-time lock (live/gpu.py), held only while a network runs. May be nested: hold it once around many short calls."""
     if DEV == "cpu":
         yield; return
     from live.gpu import gpu_lock
