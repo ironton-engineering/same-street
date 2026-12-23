@@ -387,7 +387,24 @@ class Block:
         self.save()
 
     # ------------------------------------------------------------------ result
+    def pave(self) -> None:
+        """The four streets are level: nothing in them lies below the ground, where a player would fall in. Steps and hollows that the measuring dug go flat;
+        what lies outside the block, such as water behind its wall, stays low."""
+        ways = {a.zone_id for a in self.streets}
+        (x0, x1), (y0, y1) = self.x, self.y
+        for f in self.S.im.mem.frames:
+            if f.zone not in ways:
+                continue
+            ray, z = pixel_rays(f.K, *f.depth.shape) @ f.c2w[:3, :3].T, torch.where(torch.isfinite(f.depth), f.depth, 0.0)[..., None]
+            p = f.c2w[:3, 3] + z * ray
+            x, y = p[..., 0], p[..., 1]
+            box = lambda a: (x > x0 - a) & (x < x1 + a) & (y > y0 - a) & (y < y1 + a)
+            low = (z[..., 0] > 0) & (p[..., 2] < -0.12) & (ray[..., 2] < -1e-3) & box(ROAD) & ~box(-5.0)
+            if bool(low.any()):
+                f.depth = torch.where(low, -f.c2w[2, 3] / ray[..., 2], f.depth)
+
     def save(self) -> None:
+        self.pave()
         self.out.mkdir(parents=True, exist_ok=True)
         (self.out / "scene.txt").write_text(self.text(self.streets[0].zone_id))
         (self.out / "spots.json").write_text(json.dumps(self.placed, indent=1))
