@@ -27,9 +27,10 @@ G = dict(a.split("=", 1) for a in sys.argv[1:]); SCOUT = G.get("scout"); TEST = 
 if TEST: os.environ["SDL_VIDEODRIVER"] = "dummy"
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 import numpy as np, pygame, torch
-from live.actors import Street as Passers
+from live.actors import ALIVE, Street as Passers
 from live.beyond import Beyond
 from live.car_shop import Shape
+from live.people_shop import Person
 from live.gpu import gpu_lock
 from live.heaven import mend
 from live.lens import Lens, sway
@@ -253,7 +254,8 @@ with gpu_lock():
             for i in range(12 if hint.frames[0].spot is not None else 1): world.discover_doors(hint.frames[i], kf_id=i)     # a spot starts with its level views
         for f in hint.frames:                                                  # an untagged picture belongs to the place it was taken from
             if f.zone is None: f.zone = world.tick_state(c2w=f.c2w.cpu().numpy())["zone_id"]
-    folk = Passers(crowd, cars, shapes=[Shape(q) for q in sorted(beside("cars").glob("*.npz"))] if cars and beside("cars") else ()) if crowd or cars else None
+    folk = Passers(crowd, cars, shapes=[Shape(q) for q in sorted(beside("cars").glob("*.npz"))] if cars and beside("cars") else (),
+                   folk=[Person(q) for q in sorted(beside("people").glob("*.npz"))] if crowd and beside("people") and G.get("folk", "1") == "1" else (), alive=float(G.get("alive", ALIVE))) if crowd or cars else None
     if folk:                                                                   # people cast their shadows the way the painted street does
         if not beside("sun.json"):
             rooms = {q.zone_id for q in world.router.anchors if q.kind == "interior"}

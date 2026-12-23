@@ -12,7 +12,7 @@ import torch.nn.functional as F
 from live.ground import Ground
 from neural.memory import pixel_rays
 
-ROUGH, PAINTED = .8333, .42      # noise levels the video model starts a rough figure from, and a car that is a picture already
+ROUGH, PAINTED, ALIVE = .8333, .42, .55      # noise levels the video model starts a rough figure from, a car that is a picture already, and a painted person, whose steps it has to join
 SKIN = [(.86, .66, .53), (.55, .37, .26), (.74, .53, .40), (.36, .24, .18), (.92, .74, .62)]
 HAIR = [(.10, .07, .05), (.32, .20, .11), (.62, .47, .27), (.05, .05, .05), (.45, .44, .43)]
 TOPS = [(.76, .76, .74), (.15, .30, .52), (.68, .18, .16), (.20, .22, .25), (.30, .44, .38), (.16, .42, .50), (.55, .17, .21)]     # nothing pale: on a sunlit road it turns into a ghost. Nothing like skin either
@@ -42,6 +42,7 @@ class Walker:
         self.skin, self.hair, self.top, self.leg = pick(SKIN), pick(HAIR), pick(TOPS), pick(LEGS)
         self.short, self.long_hair = g.random() < .6, g.random() < .5
         self.shoe = np.array([.93, .93, .92]) if g.random() < .5 else np.array([.16, .13, .12])
+        self.seed, self.side = seed, None
 
     def spot(self, t: float, offset: float | None = None):
         """Where on the ground."""
@@ -50,8 +51,8 @@ class Walker:
         k = min(np.searchsorted(self.at, s, "right") - 1, len(self.path) - 2)
         return self.path[k] + (self.path[k + 1] - self.path[k]) * (s - self.at[k]) / (self.at[k + 1] - self.at[k])
 
-    def pose(self, t: float, eye=None):
-        """Capsules at time t: (start, end, radius at start, radius at end, colour). There and back along the path, bending around `eye`."""
+    def stand(self, t: float, eye=None):
+        """Place on the ground, direction, and moment of the stride at time t. There and back along the path, bending around `eye`."""
         s = (t * self.speed + self.offset) % (2 * self.length)
         back = s > self.length
         s = 2 * self.length - s if back else s
@@ -64,8 +65,12 @@ class Walker:
             away = p - np.asarray(eye[:2]); r = max(float(np.hypot(*away)), 1e-3)
             if r < 5.0:                                               # never closer than 2.5 m: from nearer one sees a rough body, not a person
                 p = p + (away / r if r > .05 else np.array([d[1], -d[0]])) * (5.0 - r) ** 2 / 10
+        return p, d, 2 * np.pi * (t * self.speed + self.offset) / 1.42        # one full stride is about 1.42 m
+
+    def pose(self, t: float, eye=None):
+        """Capsules at time t: (start, end, radius at start, radius at end, colour). Only for a street without painted people."""
+        p, d, w = self.stand(t, eye)
         fwd, side, up = np.array([*d, 0]), np.array([d[1], -d[0], 0]), np.array([0, 0, 1.0])
-        w = 2 * np.pi * (t * self.speed + self.offset) / 1.42        # one full stride is about 1.42 m
         h = self.size
         hip = np.array([*p, self.floor(p)]) + up * (.93 + .018 * np.cos(2 * w)) * h
         chest, neck, head = hip + up * .36 * h + fwd * .02, hip + up * .54 * h + fwd * .02, hip + up * .70 * h + fwd * .045
@@ -164,8 +169,8 @@ class Car:
 
 
 class Actors:
-    def __init__(self, walkers, sun=(-.35, .25, 1.0), device="cuda", cars=(), shapes=()):
-        self.shapes = list(shapes)                                      # painted cars (live/car_shop.py)
+    def __init__(self, walkers, sun=(-.35, .25, 1.0), device="cuda", cars=(), shapes=(), folk=(), alive=ALIVE):
+        self.shapes, self.folk, self.alive = list(shapes), list(folk), alive      # painted cars (live/car_shop.py) and people (live/people_shop.py)
         self.w, self.cars, self.ctx, self.dev = walkers, list(cars), dr.RasterizeCudaContext(device=device), device
         self.car = tuple(torch.as_tensor(v, device=device) for v in _car())
         n, e, f = _capsule()
@@ -188,18 +193,27 @@ class Actors:
             if self.shapes:                                             # painted by the engine: its light is already in the picture
                 d = np.asarray(eye[:2]) - at[0] if eye is not None else -c.u
                 c.side, (v, col, tri) = self.shapes[c.seed % len(self.shapes)].seen(float(np.degrees(np.arctan2(d[1] * c.u[0] - d[0] * c.u[1], -d @ c.u))), c.side)
-                lit = (1 - .42) / (.62 + .12 * float(self.sun[2]))      # the slope at which `over` leaves a colour as it is
-                out.append((v @ u + v.new_tensor([*at[0], 0.0]), (self.sun * lit).expand_as(v), col, tri, v.new_full((len(v), 1), PAINTED)))
+                out.append((v @ u + v.new_tensor([*at[0], 0.0]), self._as_painted(v), col, tri, v.new_full((len(v), 1), PAINTED)))
                 continue
             v, n, kind, tri = self.car
             look = torch.tensor(np.array([c.paint, (.10, .13, .15), (.05, .05, .05), (.65, .05, .04), (.95, .95, .90), (.6, .6, .62)]), device=self.dev, dtype=torch.float32)
             out.append((v @ u + v.new_tensor([*at[0], 0.0]), n @ u, look[kind], tri, v.new_full((len(v), 1), ROUGH)))
-        if self.w:
+        for q in self.w if self.folk else ():
+            (at, d, w), who = q.stand(t, eye), self.folk[q.seed % len(self.folk)]
+            e = np.asarray(eye[:2]) - at if eye is not None else -d
+            q.side, (v, col, tri) = who.seen(float(np.degrees(np.arctan2(e[1] * d[0] - e[0] * d[1], -e @ d))), w, q.side)
+            u = torch.tensor([[d[0], d[1], 0], [-d[1], d[0], 0], [0, 0, 1]], device=self.dev, dtype=torch.float32)
+            out.append((v @ u + v.new_tensor([*at, float(q.floor(at))]), self._as_painted(v), col, tri, v.new_full((len(v), 1), self.alive)))
+        if self.w and not self.folk:
             p = self._people(t, eye); out.append((*p, p[0].new_full((len(p[0]), 1), ROUGH)))
         if not out:
             return None
         at = np.cumsum([0] + [len(o[0]) for o in out])
         return (*(torch.cat([o[k] for o in out]) for k in range(3)), torch.cat([o[3] + int(a) for o, a in zip(out, at)]), torch.cat([o[4] for o in out]))
+
+    def _as_painted(self, v):
+        """The slope at which `over` leaves a colour as it is: its light is already in the picture."""
+        return (self.sun * ((1 - .42) / (.62 + .12 * float(self.sun[2])))).expand_as(v)
 
     def _people(self, t, eye=None):
         parts = [p for w in self.w for p in w.pose(t, eye)]
@@ -254,8 +268,8 @@ class Actors:
 class Street(Actors):
     """Passers-by and cars on ways found in the engine's own walls and floors (live/ground.py). New ones come as the player moves on."""
 
-    def __init__(self, people: int = 5, cars: int = 1, seed: int = 0, far: float = 20.0, shapes=()):
-        super().__init__([], shapes=shapes)
+    def __init__(self, people: int = 5, cars: int = 1, seed: int = 0, far: float = 20.0, shapes=(), folk=(), alive=ALIVE):
+        super().__init__([], shapes=shapes, folk=folk, alive=alive)
         self.people, self.many, self.seed, self.far, self.at, self.job, self.pool, self.n = people, cars, seed, far, None, None, None, 0
 
     def _look(self, voxels, eye, known):
