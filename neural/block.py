@@ -66,6 +66,7 @@ class Block:
             if best is not None and fit(best) >= (1 if key == {"interior"} else min(2, len(key))):
                 if a.kind != "interior" or key == {"interior"}:             # a picture of a café's street front isn't one of its room
                     self.refs[a.zone_id] = best
+        self.far = []                                                       # pictures of places that are not on the card right now
         self.placed, self.doors, self.zones = [], [], {a.zone_id: a for a in self.router.anchors}
         (self.out / "panos").mkdir(parents=True, exist_ok=True)
 
@@ -176,6 +177,7 @@ class Block:
             along = 0.0 if self.flat[i] else 90.0
             if have(p):                                                     # a place in front of a door stands here already
                 depth[p] = 1; continue
+            self.near(p)
             o = self.S.along((*p, EYE), along, self.text(zone, corner), seeds=range(self.seed, self.seed + 3), zone=zone, hide=self.in_a_street,
                              only=None if corner else (zone,))              # two streets were painted apart: shown over each other, their houses become ruins
             if o["same"] < 60 and not corner:                              # another place altogether: its neighbours show this stretch better
@@ -357,13 +359,16 @@ class Block:
             if only and room.zone_id not in only or any(d["target_zone"] == room.zone_id for d in self.doors):
                 continue
             i = int(room.visual_meta["street_index"])
+            self.near(self.streets[i].center_xyz[:2], 30.0)
             door = self.street_door(room)
             if door is None:
                 self.say(f"{room.slug}: NO DOOR FOUND on street {i + 1}"); continue
             self.say(f"{room.slug}: entrance {({k: door[k] for k in ('center', 'normal', 'half_width', 'height', 'label', 'votes', 'far')})}")
+            self.near(door["center"][:2])
             if door["far"] > 7:
                 door = self.step_up(room, door)
             self.enter(room, door, self.streets[i].zone_id, inner.get(str(i)), photo_of)
+            self.save()
         self.save()
 
     def drop(self, spots) -> None:
@@ -392,14 +397,32 @@ class Block:
         self.save()
 
     # ------------------------------------------------------------------ result
+    def near(self, p, reach: float = 27.0) -> None:
+        """Leave only the places round `p` on the card: thirty of them and the painter don't fit together."""
+        mem = self.S.im.mem
+        everything = sorted(mem.frames + self.far, key=lambda f: f.spot)
+        self.S.least = 1 + max((f.spot for f in everything), default=-1)
+        close = {s["spot"] for s in self.placed if math.dist(p, s["pos"][:2]) < reach}
+
+        def move(f, to):
+            if f.depth.device.type != to:
+                for k in ("rgb", "depth", "own", "c2w", "K", "tex"):
+                    setattr(f, k, getattr(f, k).to(to))
+                f.mesh = tuple(m.to(to) for m in f.mesh)
+            return f
+        self.far = [move(f, "cpu") for f in everything if f.spot not in close]
+        torch.cuda.empty_cache()
+        mem.frames, mem._probe = [move(f, "cuda") for f in everything if f.spot in close], []
+
     def pave(self) -> None:
         """The four streets are level: nothing in them lies below the ground, where a player would fall in. Steps and hollows that the measuring dug go flat;
         what lies outside the block, such as water behind its wall, stays low."""
         ways = {a.zone_id for a in self.streets}
         (x0, x1), (y0, y1) = self.x, self.y
         for f in self.S.im.mem.frames:
-            if f.zone not in ways:
+            if f.zone not in ways or getattr(f, "paved", False):
                 continue
+            f.paved = True
             ray, z = pixel_rays(f.K, *f.depth.shape) @ f.c2w[:3, :3].T, torch.where(torch.isfinite(f.depth), f.depth, 0.0)[..., None]
             p = f.c2w[:3, 3] + z * ray
             x, y = p[..., 0], p[..., 1]
@@ -409,12 +432,15 @@ class Block:
                 f.depth = torch.where(low, -f.c2w[2, 3] / ray[..., 2], f.depth)
 
     def save(self) -> None:
+        here = self.S.im.mem.frames
+        self.S.im.mem.frames = sorted(here + self.far, key=lambda f: f.spot)
         self.pave()
         self.out.mkdir(parents=True, exist_ok=True)
         (self.out / "scene.txt").write_text(self.text(self.streets[0].zone_id))
         (self.out / "spots.json").write_text(json.dumps(self.placed, indent=1))
         (self.out / "doors.json").write_text(json.dumps(self.doors, indent=1))
         self.S.im.mem.save(self.out / "mem")
+        self.S.im.mem.frames = here
 
     @torch.no_grad()
     def walk(self, places, name: str, zones=None, sky=True, h: int = 704, w: int = 1280) -> None:

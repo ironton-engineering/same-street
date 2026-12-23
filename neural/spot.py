@@ -119,6 +119,7 @@ class Spots:
 
     def __init__(self, im: Imaginer, say=lambda *a: None, judge=None):
         """judge(u8 panorama, its height in degrees) -> how many percent of it are broken, map. eval.broken.Broken().pano is one."""
+        self.least = 0                                          # no new place gets a number below this
         self.im, self.say, self.judge, self.made = im, say, judge, []       # made: every finished panorama (pos, heading, picture)
         from .same import Same
         self.same = Same()
@@ -250,7 +251,7 @@ class Spots:
         inside(points H W 3) -> bool: which surfaces belong to this place, for rooms that must not stick out of their building."""
         im, mem = self.im, self.im.mem
         VIEWS = self.rings(im.K, im.h)
-        K, spot = mem._t(im.K), 1 + max([f.spot for f in mem.frames if f.spot is not None], default=-1)
+        K, spot = mem._t(im.K), max(self.least, 1 + max([f.spot for f in mem.frames if f.spot is not None], default=-1))
         cams = [mem._t(look_pose(pos, head + a, p)) for a, p in VIEWS]
         pics = [(self.view(pano, pos, head, head + a, p) * 255 + 0.5).clamp(0, 255).byte() for a, p in VIEWS]
         got = [im.lifter(p, im.fov_x) for p in pics]
