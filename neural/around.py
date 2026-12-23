@@ -437,7 +437,8 @@ def hanging(dist: torch.Tensor, pano: torch.Tensor, stems: torch.Tensor, tall: f
     if like is not None:
         sheet = on & (lat > 18) & (like > 0.7)
         lab, k = label(sheet)
-        big = np.bincount(lab.ravel(), minlength=k + 1) > 150; big[0] = False
+        big = np.bincount(lab.ravel(), minlength=k + 1) > 150
+        big &= np.bincount(lab.ravel(), binary_dilation(inf, iterations=3).ravel(), minlength=k + 1) > 20; big[0] = False       # not a window that mirrors the sky
         sheet = big[lab]
         out[sheet] = np.inf
         new["sheets"] = 100 * float(sheet.mean())
