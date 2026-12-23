@@ -4,9 +4,10 @@ W A S D to walk, mouse or arrow keys to look, E to use a door, Esc to save and q
   mode=walk   places you have seen are recalled, new ones are drawn from noise and remembered (neural/film.py). No limit on where you go.
   mode=draw   every pixel from noise, nothing remembered; mode=keep: starts from the painted pictures' own pixels, tears included.
               Both only have pictures from one spot, so they stay within 4 m of it.
-  street=folder   save=folder (walk only; none = don't save)   new=1 (start over; the old save is set aside, not deleted)
-  people=N (0 = nobody; never indoors)    test=1 (scripted keys, no window)   secs=N   test=out / again / door (fixed route, same cameras every time: out 7 m, turn, back,
-              turn, out again; `again` starts where `out` ended and does the last three legs, for after a restart;
+  street=folder   painted pictures (kf_*.npz) in it or in its mem/, and, there or one folder up: scene.txt, way.txt (the street's heading), spec.txt, doors.json
+  spec=name (folder in specs/)   scene=file   way=degrees   save=folder (walk only; none = don't save)   new=1 (start over; the old save is set aside, not deleted)
+  people=N (0 = nobody; never indoors)    test=1 (scripted keys, no window)   secs=N   test=block (fixed route: 16 m down the street, back, and 7 m out again)
+              test=out / again / door (fixed route, same cameras every time: out 7 m, turn, back, turn, out again; `again` starts where `out` ended and does the last three legs, for after a restart;
               `door` walks to the hardware store, opens it with E, goes in, looks round and comes out)
    record=1 (video and camera of every frame, for eval/)
 Every run writes live/out/runs/<time>_<mode>/: frames.jsonl, keys.jsonl (key change -> first frame drawn after it), run.json, sheet.jpg.
@@ -22,16 +23,21 @@ import numpy as np, pygame, torch
 from live.actors import avenue
 from live.gpu import gpu_lock
 from live.render import LiveRenderer, encode_prompt
-from neural.film import Recall, Walker
+from neural.film import Door, Painted, Recall, Walker
 from neural.lift import Lifter
-from neural.memory import Memory, fill_holes, look_pose
+from neural.memory import fill_holes, look_pose
 from world.context_router import ContextRouter
 from world.emergent import EmergentWorld
 from world.telemetry import TelemetryLogger
 
+SWING = 16                                                  # frames a door takes to open or shut
 FPS, WALK, TURN, MOUSE, REACH = 24, 1.4, 60.0, 0.12, 4.0    # frames/s, m/s, deg/s, deg/pixel, m from a painted spot (draw and keep)
-MODE, SPEC = G.get("mode", "walk"), ROOT / "specs/coral_mile"; assert MODE in ("walk", "draw", "keep"), MODE
+MODE = G.get("mode", "walk"); assert MODE in ("walk", "draw", "keep"), MODE
 street = Path(G.get("street", ROOT / "live/out/streets/day")).resolve(); home = street == ROOT / "live/out/streets/day"
+painted = street if any(street.glob("kf_*.npz")) else street / "mem"; assert any(painted.glob("kf_*.npz")), f"no painted pictures in {street}"
+def beside(name): return next((d / name for d in (street, street.parent) if (d / name).exists()), None)     # a file that came with the street
+def told(option, name): return G.get(option) or (beside(name).read_text().strip() if beside(name) else None)
+SPEC = ROOT / "specs" / (told("spec", "spec.txt") or "coral_mile"); assert SPEC.is_dir(), SPEC
 save = None if MODE != "walk" or G.get("save", "none" if TEST else "") == "none" else Path(G.get("save") or ROOT / f"live/out/saves/{street.name}")
 crowd = int(G.get("people", 9 if home else 0))      # their paths are drawn for that street only
 n = 2 if MODE == "walk" else int(G.get("chunk", 2))
@@ -39,9 +45,10 @@ RUN = ROOT / f"live/out/runs/{time.strftime('%Y%m%d_%H%M%S')}_{MODE}"
 R = LiveRenderer(chunk=n, window={1: 9, 2: 8, 3: 9}[n], sink={1: 3, 2: 2, 3: 3}[n], start=[1000.0, 625.0] if MODE == "draw" else 400.0)
 
 
-quit_, FIXED = threading.Event(), G.get("test") in ("out", "again", "door")
+quit_, FIXED = threading.Event(), G.get("test") in ("block", "out", "again", "door")
 HALF, LEG = [(0, -20.0, False)] * 9, [(1, 0.0, False)] * 15                    # half a turn to the right; 15 chunks of 8 frames = 7 m
-ROUTE = {"out": [(0, 0.0, False)] * 3 + [(0, -16.0, False)] * 2 + LEG + HALF + LEG + HALF + LEG, "again": HALF + LEG + HALF + LEG,
+ROUTE = {"block": [(0, 0.0, False)] * 2 + LEG * 2 + LEG[:5] + HALF + LEG * 2 + LEG[:5] + HALF + LEG,
+         "out": [(0, 0.0, False)] * 3 + [(0, -16.0, False)] * 2 + LEG + HALF + LEG + HALF + LEG, "again": HALF + LEG + HALF + LEG,
          "door": [(0, 0.0, False)] * 2 + LEG + LEG[:7] + [(0, 0.0, True)] + [(0, 0.0, False)] * 2 + LEG[:5] + [(0, 0.0, False)] * 3 + HALF + [(0, 0.0, False)] * 2 + LEG[:9] + HALF + [(0, 0.0, False)] * 2}
 
 
@@ -116,6 +123,16 @@ class Street:
         over = (lambda rgb, depth, p: self.folk.over(rgb, depth, p, self.rec.K, when[id(p)], shadows=True)) if self.folk and not inside else None
         return self.w.step(poses, ahead=ahead, later=True, zone=zone, over=over, **where)
 
+    def doors(self, poses, swing):
+        """What the recorder has to know about the doors here. swing: {key: (poses since it began to move, opening)}"""
+        out = []
+        for d in self.world.doorways():
+            turn, (age, opening) = {}, swing.get(d["key"], (SWING, True))
+            if age < SWING:
+                for i, p in enumerate(poses): x = min(1.0, (age + i + 1) / SWING); x = x * x * (3 - 2 * x); turn[id(p)] = x if opening else 1 - x
+            out.append(Door(d, self.rec.hint._t, turn))
+        self.rec.doors = out
+
     def rest(self, spare: float):
         """After a chunk: store one frame, more while there is time. -> did it do anything"""
         busy = bool(self.w.wait)
@@ -129,7 +146,7 @@ class Street:
 
 frames, log = deque(), {"make": [], "rest": [], "recalled": [], "doors": [], "zones": [], "error": None}; pace = [1 / FPS]
 def work(view, me, texts):
-    cost, first, t0, text = 0.3, True, 0.0, None
+    cost, first, t0, text, swing = 0.3, True, 0.0, None, {}
     try:
         while not quit_.is_set():
             spare = len(frames) * pace[0] - cost - 0.03
@@ -138,11 +155,12 @@ def work(view, me, texts):
                 continue
             t = time.perf_counter(); m = 4 * n - (3 if first else 0)
             poses, change, door = me.ahead(m, 3); tick = me.w.tick_state()
-            if door: log["doors"].append(door["state_key"] + " " + door["state"]); me.w.film.invalidate((door["aabb_min"], door["aabb_max"]), door["state_key"]) if MODE == "walk" else None
+            if door: log["doors"].append(door["state_key"] + " " + door["state"]); swing[door["state_key"]] = (0, door["state"] == "open")
+            if MODE == "walk": view.doors(poses, swing); swing = {k: (a + m, o) for k, (a, o) in swing.items() if a + m < SWING}
             if texts.get(tick["zone_id"], texts[None]) != text:                # each room has its own text; every street shares the launch scene
                 text = texts.get(tick["zone_id"], texts[None]); R.set_prompt(text); log["zones"].append([round(t0, 2), tick["zone_name"]])
                 if MODE == "walk": view.w.scene = text
-            o, info = view.step(poses[:m], poses[m:], t0, dict(state=tick["state"], zones=tick["visible_zones"], allow_sky=tick["allow_sky"]), tick["zone_id"], tick["zone_kind"] == "interior")
+            o, info = view.step(poses[:m], poses[m:], t0, dict(state=tick["state"], zones=me.w.own_zone_ids(), allow_sky=tick["allow_sky"]), tick["zone_id"], tick["zone_kind"] == "interior")
             o = o.cpu().numpy(); first = False; t0 += m / FPS
             frames.extend((f, change, c, info.get("recalled")) for f, c in zip(o, poses)); dt = time.perf_counter() - t; log["make"].append(dt / m); log["recalled"].append(bool(info.get("recalled")))
             t = time.perf_counter(); view.rest(0); log["rest"].append((time.perf_counter() - t) / m)
@@ -167,7 +185,7 @@ def warm_up(hint, folk, lifter, world):
 
 
 with gpu_lock():
-    scene = (street / "scene.txt").read_text().strip()
+    scene = Path(G["scene"]).read_text().strip() if "scene" in G else told("scene", "scene.txt") or json.loads(str(np.load(next(iter(sorted(painted.glob("kf_*.npz")))))["meta"]))["prompt"]
     if crowd: scene = scene.replace("The street is quiet and empty.", "").strip() + " People in summer clothes walk along the pavements and cross the road."
     if "Unedited" not in scene or crowd: scene += " Unedited documentary video, first-person walking view."
     texts = {None: scene}
@@ -176,17 +194,22 @@ with gpu_lock():
     for v in texts.values(): encode_prompt(v)                                  # now, while the 11 GB text encoder still fits
     R.set_prompt(scene); R.to_gpu(); lifter = Lifter() if MODE == "walk" else None; back = save is not None and (save / "emergent_state.json").exists()
     if back and G.get("new") == "1": save.rename(save.with_name(f"{save.name}_{time.strftime('%Y%m%d_%H%M%S')}")); back = False
-    if back: world = EmergentWorld.load(save, device="cuda"); hint = world.memory; print(f"welcome back: {len(world.film.frames)} pictures of where you have been", flush=True)
+    if back: world = EmergentWorld.load(save, device="cuda", memory_cls=Painted); hint = world.memory; print(f"welcome back: {len(world.film.frames)} pictures of where you have been", flush=True)
     else:
-        hint = Memory.load(street / "mem"); world = EmergentWorld.from_spec(SPEC, device="cuda", memory=hint); world.hydrate_from_memory(snap_player_to_first=True)
-        if hasattr(world, "discover_doors"): world.discover_doors(hint.frames[0], kf_id=0)
+        hint = Painted.load(painted); world = EmergentWorld.from_spec(SPEC, device="cuda", memory=hint); world.hydrate_from_memory(snap_player_to_first=True)
+        if beside("doors.json"): world.add_doors(json.loads(beside("doors.json").read_text()))
+        else:
+            for i in range(12 if hint.frames[0].spot is not None else 1): world.discover_doors(hint.frames[i], kf_id=i)     # a spot starts with its level views
         for f in hint.frames:                                                  # an untagged picture belongs to the place it was taken from
             if f.zone is None: f.zone = world.tick_state(c2w=f.c2w.cpu().numpy())["zone_id"]
     folk = avenue(crowd) if crowd else None
     print("warming up", flush=True); warm_up(hint, folk, lifter, world)
     view = Street(hint, lifter, scene, world, folk) if MODE == "walk" else Spot(hint, folk)
     me = Player(world, None if MODE == "walk" else np.stack([f.c2w.cpu().numpy()[:2, 3] for f in hint.frames]))
-    if FIXED: me.route = list(ROUTE[G["test"]])
+    if FIXED:
+        me.route = list(ROUTE[G["test"]])
+        if G["test"] == "block" and told("way", "way.txt"):                    # face down the street first
+            by = (float(told("way", "way.txt")) - np.degrees(me.p.yaw) + 180) % 360 - 180; k = int(np.ceil(abs(by) / 20)); me.route[2:2] = [(0, by / max(k, 1), False)] * k + [(0, 0.0, False)]
     R.begin(); torch.cuda.reset_peak_memory_stats(); RUN.mkdir(parents=True); tel = TelemetryLogger(RUN / "frames.jsonl", build_tag=f"live_{MODE}{4 * n}"); keylog = (RUN / "keys.jsonl").open("w")
     pygame.init(); win = pygame.display.set_mode((1280, 704), 0 if TEST else pygame.SCALED | pygame.RESIZABLE); pygame.display.set_caption("Same Street")
     if not TEST: pygame.event.set_grab(True); pygame.mouse.set_visible(False); pygame.mouse.get_rel()
