@@ -1,25 +1,31 @@
 # Same Street: 12-hour sprint
 
-**Target: all 17 requirements by 12:00 noon EST, December 23, 2026. There is no extra time after noon.** Work started at 23:30 on December 22, so the first half hour is a head start. `GOAL.md` sets the target (17 requirements and the walk test). This file sets who does what, when, and what happens when something fails. If it disagrees with an older instruction in a thread or in `COORDINATION.md`, this file wins. `GOAL.md` wins over both.
+**Target: all 17 requirements by 12:00 noon EST, December 23, 2026. There is no extra time after noon. The sprint starts when the owner says go.** The work done before that is a head start. `GOAL.md` sets the target (17 requirements and the walk test). This file sets who does what, when, and what happens when something fails. If it disagrees with an older instruction in a thread or in `COORDINATION.md`, this file wins. `GOAL.md` wins over both.
 
-## 1. Where we really are (checked December 22, 23:15)
+## 1. What we already have (checked December 22, 23:15)
 
-**0 of 17 requirements are proven.** Nobody has run the walk test on real pictures.
+The foundations work on this PC today:
 
-| What | State | Evidence |
-| --- | --- | --- |
-| Live drawing | Works. 17-20 frames/s, about 0.5 s delay. Neither has a pass mark in the MVP. | `live/out/runs/20261222_222638_walk/run.json` |
-| Same route walked twice | Works for 30 m, also after a reload | `bench/out/exp28c/sheet.jpg` |
-| One painted 360° spot | Clean, street runs both ways | `bench/out/exp35/pano_0.jpg` |
-| Next spot along the street | 8 m on: mostly clean, but shopfronts change. 16 m on: cars, palms and shops are warped. | `bench/out/exp35/8m_1_at08.jpg`, `s_4m_2.jpg` |
-| Walking into the shop | **Broken.** Blank walls, then trees and street inside the room | `live/out/runs/20261222_222638_walk/sheet.jpg` |
-| Open door, bathroom, café, laundry, corner, full block | Never drawn | |
-| Second district | Never drawn with the current method | |
-| 5 and 30 minute returns, 60 minute run | Never run | |
-| Pedestrians | Appear, but some float or are see-through. Their paths are typed in by hand for one street (`live/actors.py`, `avenue()`), which fails E1 and E2. | |
-| Quality score | Runs, but is not calibrated, and it cannot see torn buildings | `eval/anchors.json` does not exist |
+| Works now | Evidence |
+| --- | --- |
+| The game draws every frame live at 17-20 frames/s, about 0.5 s after the input | `live/out/runs/20261222_222638_walk/run.json` |
+| The same 30 m walked twice looks the same, also after a reload | `bench/out/exp28c/sheet.jpg` |
+| One place painted all the way round in under 90 s, clean, with the street running both ways | `bench/out/exp35/pano_0.jpg` |
+| The next place 8 m on, mostly clean, in 15-24 s | `bench/out/exp35/8m_1_at08.jpg` |
+| Bad frames are noticed, refused and redrawn | `neural/film.py` |
+| Walls stop the player on a saved street, and door states are saved | `tests/test_real_moge_collision.py` |
 
-**The one problem that decides the sprint:** a second spot must show the same buildings as the first. Rooms, corners, the way back and the second district all depend on it.
+| Still to build | What we know |
+| --- | --- |
+| The same shopfronts in every spot | They change at 8 m and warp by 16 m. The cause is found (28 separate depths per spot) and the fix is started. |
+| Shop entry | Shows blank walls, then street inside the room. The room needs its own spot. |
+| Open door, bathroom, café, laundry, corner, full block, second district | Not drawn yet. All of them use the same spot method. |
+| People on paths the engine finds | Today the paths are typed in for one street (`live/actors.py`, `avenue()`), which E1 and E2 don't allow. Some people float. |
+| 5, 30 and 60 minute runs, calibrated score | Not run yet |
+
+The count starts at **0 of 17 proven** and goes up from the first tests, not only at the end (section 2, "Built-in optimism").
+
+**One fix opens most of the rest:** a second spot must show the same buildings as the first. Rooms, corners, the way back and the second district all build on it, so it comes first.
 
 ## 2. How we build it
 
@@ -31,6 +37,17 @@ The design stays as it is. No new architecture, no new models, no training excep
 4. **Rooms are single spots** placed behind the door that was found. Rooms are small, and a spot holds up for about 4 m.
 5. **Doors.** The door leaf is cut from the engine's own picture and turned on its hinge, with the room's spot behind it. The video model draws over it.
 6. **People and cars** follow paths the engine finds on the walkable ground, never typed-in ones.
+
+### Built-in optimism
+
+1. **Plan for 17.** Every requirement has a way to win it (section 5). Work starts on the full version, never on the fallback.
+2. **Count up.** The Tester proves each requirement as soon as its part works, starting with the ones closest to passing: M1, E1, P5, C1, P3. The count is at the top of the board. Both test runs confirm it again.
+3. **Early time is reinvested.** Finished before the due time? Start your next row at once. Don't wait for the gate.
+4. **A fallback is a shorter road to the same 17.** A smaller block is still a block. Whatever was set aside comes back as soon as time has been saved, at the latest in the 08:45 fix window.
+5. **Ask what would make it work.** Before you write "failed", write the smallest change that could pass and try that. It is your second try.
+6. **Report what works now, then what comes next.** No odds and no forecasts, from anyone.
+
+Optimism sets how high we aim. It never changes a result: a pass still needs evidence.
 
 ### The two hardest requirements, from first principles
 
@@ -74,7 +91,7 @@ One GPU can run one job, so more agents mostly means a longer queue. On December
 3. **Done means a picture or a number from the real game**, with its path and command. Synthetic pictures, stand-in models and jumps in position do not count.
 4. **Look at your own pictures** before you call anything done.
 5. **Two tries, then the fallback.** No third variant of the same idea.
-6. **GPU:** wait for `sprint/GPU_READY` before the first job. Take the lock with `live.gpu.gpu_lock()`. Load weights before taking it. No development job over 10 minutes. Never hold it while thinking. If more than 2 GB is used by a process that isn't ours, wait and note it on the board. Never stop it.
+6. **GPU:** nothing runs while `sprint/HOLD` exists. Wait for `sprint/GPU_READY` before the first job. Take the lock with `live.gpu.gpu_lock()`. Load weights before taking it. No development job over 10 minutes. Never hold it while thinking. If more than 2 GB is used by a process that isn't ours, wait and note it on the board. Never stop it.
 7. **Commit by path** each time something works, and push `coral-mile-layout`. No stash, reset, clean or branch switching.
 8. **Don't end your turn with a question.** the owner may be asleep. Pick the sensible option, write it on the board, carry on.
 9. **An Xid error in `journalctl -k -b` stops all GPU work.** Tell the gatekeeper.
@@ -84,7 +101,7 @@ One GPU can run one job, so more agents mostly means a longer queue. On December
 
 | Time | World | Live | Tester | GPU minutes (World / Live / Tester) |
 | --- | --- | --- | --- | --- |
-| **00:00-00:30** Set up | Commit current work. Fix the one failing test (`test_audit_regressions`: `Memory.save` needs a `spot` field). Run `sprint/first_probe.py`: can one spot make a room, and Calder Bend? | Measure painter and renderer together in memory | Create the board. Check 400 W, free GPU, free disk. | 10 / 10 / 0 |
+| **00:00-00:30** Set up | Commit current work. Fix the one failing test (`test_audit_regressions`: `Memory.save` needs a `spot` field). Run `sprint/first_probe.py`: can one spot make a room, and Calder Bend? | Measure painter and renderer together in memory | Create the board. Check 575 W, free GPU, free disk. | 10 / 10 / 0 |
 | **00:30-02:45** One street, one shop | Shared depth. Chain of 2 steps each way. Shop and bathroom spots. | Load spots in the game. Indoors, use only the room's own pictures. Draw the open door. | Scripted walk route with checks. Finish the damage detector, 60 minutes at most. | 55 / 40 / 15 |
 | **02:45 Gate 1** | | | | |
 | **02:45-05:00** Whole block | 4 streets, 4 corners, café, laundry | Paint unplanned places while playing. Doors keep their state. No gaps when spots change. | 20 objects picked from the first visit. Return, reload and 5-minute checks. | 60 / 35 / 15 |
@@ -96,6 +113,8 @@ One GPU can run one job, so more agents mostly means a longer queue. On December
 | **10:00 Freeze** | Tag `rc2`. Nothing changes after this. | | | |
 | **10:00-11:20** Test run 2 | Hands off | Hands off | Has the GPU | 80 for the Tester |
 | **11:20-12:00** Spare | | | Final report | 40 spare |
+
+**If the start is later than midnight,** noon doesn't move and neither do the picture freeze at 06:30, both test runs or the final report. A start up to 00:30 fits in the unbooked time, because much of the set-up is already done. After that, gates 1 and 2 move closer together, and the gatekeeper writes the new times on the board at the start.
 
 Building stops at 06:30. Testing, fixes, people and spare time take **5½ of the 12 hours**. While building, about a fifth of the GPU time is left unbooked for queueing and failed jobs. If a fix changes how the world is made, making it again takes 30 minutes from the spare time.
 
@@ -148,7 +167,7 @@ One long run covers most of them, so the clock is spent once.
 
 ## 6. the owner
 
-**Settled on December 22:** ComfyUI gets closed and the sprint has the whole computer. The GPU limit goes to its default, 575 W. the owner tests whenever we ask.
+**Settled on December 22:** the owner finishes in ComfyUI, closes it and says go. From then on the sprint has the whole computer. The GPU limit goes to its default, 575 W. the owner tests whenever we ask.
 
 | When | What |
 | --- | --- |
@@ -182,10 +201,11 @@ One long run covers most of them, so the clock is spent once.
 
 The gatekeeper is woken by T3 at every gate and at surprise times in between. Agents don't know when. Each check follows this list:
 
+0. **Has it started?** If `sprint/HOLD` exists, the owner has not said go. Do nothing, message nobody, reply with one line.
 1. **Clock.** What should be finished by now (section 4)? How many minutes late are we?
 2. **Evidence.** Open the newest pictures and numbers named on the board. A row marked done without real evidence goes back to open.
 3. **GPU.** Is it idle while work is waiting? Any Xid error? Any process that isn't ours?
 4. **Threads.** Idle with open rows: send the next row. Running for 45 minutes with no commit and no new picture: ask for evidence or the fallback.
-5. **Late by more than 20 minutes:** cut now, in the order in section 4, and tell the owner.
-6. **Log one line** in `sprint/CHECKINS.md`: time, minutes late, what was opened, what changed.
+5. **Late by more than 20 minutes:** take the shorter road in section 4 now and tell the owner. **Early:** hand out the next row, or bring back something that was set aside.
+6. **Log one line** in `sprint/CHECKINS.md`: time, passes so far out of 17, minutes late or early, what was opened, what changed. Lead with what now works.
 7. If all is well, message nobody. Never start a GPU job from a check-in.

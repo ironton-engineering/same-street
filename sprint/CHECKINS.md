@@ -1,4 +1,4 @@
 # Check-ins
 
-| Time | Minutes late | Opened | Changed |
-| --- | --- | --- | --- |
+| Time | Passed of 17 | Minutes late (+) or early (-) | Opened | Changed |
+| --- | --- | --- | --- | --- |
