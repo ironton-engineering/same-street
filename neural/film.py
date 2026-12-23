@@ -123,8 +123,8 @@ class Film(Paged):
         self.nearest, self._poses = nearest, torch.zeros(0, 4, 4, device=device)
         self._sees: dict = {}       # (frame, door) -> could the frame show that door
 
-    def add(self, rgb, depth, c2w, K, own=None, prompt="", state=None, zone=None, sky=False) -> int:
-        i = super().add(rgb, depth, c2w, K, own, prompt, state, zone, sky=False)
+    def add(self, rgb, depth, c2w, K, own=None, prompt="", state=None, zone=None, sky=False, spot=None) -> int:
+        i = super().add(rgb, depth, c2w, K, own, prompt, state, zone, sky=False, spot=spot)
         self._poses = torch.cat([self._poses, self.frames[i].c2w[None]])
         self._touch(i)
         return i
