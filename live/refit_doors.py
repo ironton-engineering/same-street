@@ -105,6 +105,9 @@ def refit(folder, detector=None, say=print, least: float = 0.15, tries: int = 24
         new = look(d["source_zone"], c, n, OUTSIDE, 2.5, ((0.6, 3.0), (1.7, 4.2)), d["height"]) if d["source_zone"] not in rooms else None
         tell = lambda q: "not in the picture" if q is None else f"at {np.round(q['center'], 2)}, {2 * q['half_width']:.2f} m wide, {q['height']:.2f} m tall ({q['votes']} votes)"
         say(f"door to {d['target_zone']}: was at {np.round(c, 2)}, {2 * d['half_width']:.2f} m wide, {d['height']:.2f} m tall; from outside {tell(new) if d['source_zone'] not in rooms else 'kept'}; from inside {tell(own)}")
+        wide = new["half_width"] if new is not None else d["half_width"]
+        if own is not None and (own["votes"] < 3 or not 0.55 < own["half_width"] / wide < 1.6):          # one lucky hit on a tiled wall: the leaf wore tiles, and the room was turned to fit
+            say("  the one from inside is not believed"); own = None
         c2, n2 = (c, n) if new is None else (new["center"], new["normal"])
         if new is not None:
             d.update(center=[*c2.tolist(), new["height"] / 2], normal=n2.tolist(), half_width=new["half_width"], height=new["height"])

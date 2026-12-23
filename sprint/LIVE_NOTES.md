@@ -54,7 +54,7 @@ Python: `neural/.venv/bin/python`. Processor only: `CUDA_VISIBLE_DEVICES=` and `
 
 ## Next, in this order
 1. **When the card is free after test run 1 (08:45), about 15 min:** `live/try_people.sh live/out/streets/block4_live` (my own copy). Paints four people, walks street, shop, bathroom with everything new, then as before. Look at `block4_live/people/people.jpg` and at both `sheet.jpg`, compare `prof.txt`. What is good becomes the default in `live/play.py`. If the people are good: delete `_capsule` and `Walker.pose` from `live/actors.py`. `alive=.42` to `.7` sets how far the model may change them (default .55).
-2. Calder Bend, from the gatekeeper: the shop loses its shape on the way back out (rows 7, 8 of the sheet), the bathroom's opening stands in the middle of the shelves (row 5), 115 s without new frames.
+2. Calder Bend, from the gatekeeper: the shop loses its shape on the way back out (rows 7, 8 of the sheet), the bathroom's opening stands in the middle of the shelves (row 5), 115 s without new frames. The tiled slab beside that opening was the open leaf: its inner face came from a "door" found once in 24 tries on the bathroom's wall. `refit_doors` now believes a door seen from inside only from 3 finds and a similar width; copies made before 07:00 (`block5_live`, `calder4_live`) still have the old one.
 3. Row 13 again, after Gate 2 passes: `test=off grow=1`.
 
 ## Known faults and what I think causes them
