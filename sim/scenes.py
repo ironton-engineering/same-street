@@ -2,7 +2,7 @@
 
 blender -b --factory-startup -P sim/scenes.py -- <scene> spots 0,4,8 [width 2880] [samples 64]   true pictures, distances and object numbers
 blender -b --factory-startup -P sim/scenes.py -- <scene> video 16 12 2048                          360 walk: metres, frames per second, width
-blender -b --factory-startup -P sim/scenes.py -- <scene> photo <yaw> <file>                       an ordinary camera view, to hold next to the real video
+blender -b --factory-startup -P sim/scenes.py -- <scene> photo <yaw,yaw> <file_%d.jpg> [x 0] [width 960]   ordinary camera views, to hold next to the real video
 
 deira     dubai_naif_00179: a sunny shopping street seen from its pavement. Shops an arm's length to the left, cars, plaster blocks.
 bristol   bristol_00268: a wide paved shopping street under a grey sky. Stone blocks with window strips, a long canopy, poles, autumn trees.
@@ -37,14 +37,21 @@ def pic(n, l, path, metres, turn=0.0, data=False):
     l.new(n.new("ShaderNodeNewGeometry").outputs["Position"], mp.inputs[0]); l.new(mp.outputs[0], t.inputs[0]); return t
 
 
-def scan(tex, metres, tint=None, bump=0.35, turn=0.0, gloss=1.0, dirt=0.25):
+def scan(tex, metres, tint=None, bump=0.35, turn=0.0, gloss=1.0, dirt=0.25, wall=False):
     """A photographed surface, tinted if asked, with stains some metres wide so that it does not repeat."""
     m, n, l, b = nodes(tex); d = pic(n, l, f"{AS}/{tex}/diff.jpg", metres, turn); c = d.outputs[0]
     if tint:
         x = n.new("ShaderNodeMix"); x.data_type, x.blend_type = "RGBA", "MULTIPLY"; x.inputs[0].default_value = 1; l.new(c, x.inputs[6]); x.inputs[7].default_value = (*tint, 1); c = x.outputs[2]
     no = n.new("ShaderNodeTexNoise"); no.inputs["Scale"].default_value, no.inputs["Detail"].default_value = 0.35, 8; l.new(n.new("ShaderNodeNewGeometry").outputs["Position"], no.inputs["Vector"])
     r = n.new("ShaderNodeMapRange"); l.new(no.outputs[0], r.inputs[0]); r.inputs[1].default_value, r.inputs[2].default_value, r.inputs[3].default_value, r.inputs[4].default_value = 0.35, 0.65, 1 - dirt, 1 + dirt * 0.3
-    s = n.new("ShaderNodeVectorMath"); s.operation = "SCALE"; l.new(c, s.inputs[0]); l.new(r.outputs[0], s.inputs["Scale"]); l.new(s.outputs[0], b.inputs["Base Color"])
+    shade = r.outputs[0]
+    if wall:                                                                                              # streaks that run down, and splashed dirt just above the pavement
+        pos = n.new("ShaderNodeNewGeometry").outputs["Position"]; mp = n.new("ShaderNodeMapping"); mp.inputs["Scale"].default_value = (3.2, 3.2, 0.11); l.new(pos, mp.inputs[0]); st = n.new("ShaderNodeTexNoise"); st.inputs["Scale"].default_value, st.inputs["Detail"].default_value = 1.0, 6; l.new(mp.outputs[0], st.inputs["Vector"])
+        a = n.new("ShaderNodeMapRange"); l.new(st.outputs[0], a.inputs[0]); a.inputs[1].default_value, a.inputs[2].default_value, a.inputs[3].default_value, a.inputs[4].default_value = 0.36, 0.52, 0.8, 1.0
+        z = n.new("ShaderNodeSeparateXYZ"); l.new(pos, z.inputs[0]); e = n.new("ShaderNodeMath"); e.operation = "MULTIPLY_ADD"; l.new(st.outputs[0], e.inputs[0]); e.inputs[1].default_value = -0.9; l.new(z.outputs[2], e.inputs[2])
+        g = n.new("ShaderNodeMapRange"); l.new(e.outputs[0], g.inputs[0]); g.inputs[1].default_value, g.inputs[2].default_value, g.inputs[3].default_value, g.inputs[4].default_value = -0.45, 0.35, 0.5, 1.0
+        for q in (a, g): k = n.new("ShaderNodeMath"); k.operation = "MULTIPLY"; l.new(shade, k.inputs[0]); l.new(q.outputs[0], k.inputs[1]); shade = k.outputs[0]
+    s = n.new("ShaderNodeVectorMath"); s.operation = "SCALE"; l.new(c, s.inputs[0]); l.new(shade, s.inputs["Scale"]); l.new(s.outputs[0], b.inputs["Base Color"])
     ro = n.new("ShaderNodeMath"); ro.operation = "MULTIPLY"; ro.inputs[1].default_value = gloss; l.new(pic(n, l, f"{AS}/{tex}/rough.jpg", metres, turn, True).outputs[0], ro.inputs[0]); l.new(ro.outputs[0], b.inputs["Roughness"])
     bp = n.new("ShaderNodeBump"); bp.inputs["Strength"].default_value, bp.inputs["Distance"].default_value = bump, 0.012 * metres / 2; l.new(d.outputs[0], bp.inputs["Height"]); l.new(bp.outputs[0], b.inputs["Normal"])
     return m
@@ -60,9 +67,23 @@ def plain(name, col, rough=0.6, metal=0.0, glow=0.0, coat=0.0, wear=0.12):
     return m
 
 
+def wavy(m, size=0.9, much=0.05):
+    """Old glass: the street bends a little in it."""
+    n, l = m.node_tree.nodes, m.node_tree.links; no = n.new("ShaderNodeTexNoise"); no.inputs["Scale"].default_value = size; l.new(n.new("ShaderNodeNewGeometry").outputs["Position"], no.inputs["Vector"]); bp = n.new("ShaderNodeBump"); bp.inputs["Strength"].default_value, bp.inputs["Distance"].default_value = much, 0.3; l.new(no.outputs[0], bp.inputs["Height"])
+    for q in n:
+        if q.type in ("BSDF_PRINCIPLED", "BSDF_ANISOTROPIC", "BSDF_GLOSSY"): l.new(bp.outputs[0], q.inputs["Normal"])
+    return m
+
+
+def worn(name, col):
+    """Road paint, rubbed through to the asphalt in places."""
+    m, n, l, b = nodes(name); b.inputs["Base Color"].default_value = (*col, 1); b.inputs["Roughness"].default_value = 0.7; no = n.new("ShaderNodeTexNoise"); no.inputs["Scale"].default_value, no.inputs["Detail"].default_value, no.inputs["Roughness"].default_value = 5, 12, 0.75; l.new(n.new("ShaderNodeNewGeometry").outputs["Position"], no.inputs["Vector"])
+    r = n.new("ShaderNodeMapRange"); l.new(no.outputs[0], r.inputs[0]); r.inputs[1].default_value, r.inputs[2].default_value, r.inputs[3].default_value, r.inputs[4].default_value = 0.42, 0.56, 0.15, 0.95; l.new(r.outputs[0], b.inputs["Alpha"]); return m
+
+
 def pane():
     """Shop glass: one sees in, and the street is mirrored in it."""
-    m, n, l, b = nodes("pane"); n.remove(b); f = n.new("ShaderNodeFresnel"); f.inputs[0].default_value = 1.6; t, g, x = n.new("ShaderNodeBsdfTransparent"), n.new("ShaderNodeBsdfAnisotropic"), n.new("ShaderNodeMixShader")
+    m, n, l, b = nodes("pane"); n.remove(b); f = n.new("ShaderNodeFresnel"); k = n.new("ShaderNodeMapRange"); k.inputs[3].default_value, k.inputs[4].default_value = 1.6, 1 / 1.6; l.new(n.new("ShaderNodeNewGeometry").outputs["Backfacing"], k.inputs[0]); l.new(k.outputs[0], f.inputs[0]); t, g, x = n.new("ShaderNodeBsdfTransparent"), n.new("ShaderNodeBsdfAnisotropic"), n.new("ShaderNodeMixShader")
     t.inputs[0].default_value = (0.82, 0.86, 0.85, 1); g.inputs["Roughness"].default_value = 0.01; l.new(f.outputs[0], x.inputs[0]); l.new(t.outputs[0], x.inputs[1]); l.new(g.outputs[0], x.inputs[2]); l.new(x.outputs[0], n["Material Output"].inputs[0]); return m
 
 
@@ -73,14 +94,15 @@ def leaf(name, col):
     l.new(b.outputs[0], x.inputs[1]); l.new(t.outputs[0], x.inputs[2]); l.new(x.outputs[0], n["Material Output"].inputs[0]); return m
 
 
-PANE, DARK, FRAME = pane(), plain("dark glass", (0.025, 0.035, 0.04), 0.04, wear=0.4), plain("frame", (0.7, 0.7, 0.68), 0.4)
+PANE, DARK, FRAME = wavy(pane(), 0.7, 0.03), wavy(plain("dark glass", (0.025, 0.035, 0.04), 0.04, wear=0.4)), plain("frame", (0.7, 0.7, 0.68), 0.4)
 BLACK, STEEL, WHITE = plain("black", (0.02, 0.02, 0.022), 0.4), plain("steel", (0.45, 0.46, 0.47), 0.35, 0.9), plain("white", (0.8, 0.8, 0.77), 0.5)
 CURTAIN = [plain(f"curtain{i}", c, 0.9) for i, c in enumerate([(0.5, 0.47, 0.4), (0.3, 0.33, 0.36), (0.55, 0.5, 0.45)])]
 RUBBER, CHROME = plain("tyre", (0.02, 0.02, 0.02), 0.85), plain("rim", (0.55, 0.55, 0.57), 0.25, 1.0)
-PAINT = [plain(f"paint{i}", c, 0.35, 0.2, coat=1.0, wear=0.02) for i, c in enumerate([(0.75, 0.75, 0.74), (0.72, 0.72, 0.72), (0.015, 0.016, 0.02), (0.2, 0.21, 0.22), (0.04, 0.07, 0.16), (0.35, 0.02, 0.025), (0.5, 0.48, 0.42)])]
-GOODS = [plain(f"goods{i}", (R.random() ** 1.5, R.random() ** 1.5, R.random() ** 1.5), 0.6) for i in range(14)]
-LAMP, LAMPRED = plain("lamp", (1, 0.93, 0.82), glow=45.0), plain("rear light", (0.5, 0.01, 0.01), 0.2)
+COLOUR = PAINT = [(0.72, 0.72, 0.71), (0.72, 0.72, 0.71), (0.42, 0.43, 0.44), (0.012, 0.013, 0.016), (0.012, 0.013, 0.016), (0.11, 0.115, 0.12), (0.02, 0.035, 0.09), (0.26, 0.012, 0.015), (0.36, 0.33, 0.27)]
+GOODS = [plain(f"goods{i}", c, 0.6) for i, c in enumerate([(0.55, 0.52, 0.46), (0.3, 0.2, 0.12), (0.08, 0.08, 0.09), (0.45, 0.06, 0.05), (0.1, 0.16, 0.3), (0.62, 0.6, 0.57), (0.2, 0.27, 0.16), (0.5, 0.33, 0.12), (0.34, 0.33, 0.32), (0.6, 0.45, 0.35), (0.16, 0.09, 0.06), (0.35, 0.42, 0.46)])]
+LAMP, LAMPRED = plain("lamp", (1, 0.93, 0.82), glow=16.0), plain("rear light", (0.5, 0.01, 0.01), 0.2)
 SIGNBACK = [plain(f"board{i}", c, 0.4, wear=0.05) for i, c in enumerate([(0.03, 0.1, 0.4), (0.45, 0.02, 0.03), (0.02, 0.02, 0.02), (0.42, 0.33, 0.08), (0.02, 0.2, 0.12), (0.75, 0.74, 0.7), (0.5, 0.18, 0.02)])]
+LINE, SOIL, IRON = worn("line", (0.75, 0.75, 0.72)), plain("soil", (0.055, 0.04, 0.028), 0.95, wear=0.5), plain("cast iron", (0.05, 0.048, 0.045), 0.55, 0.6, wear=0.5)
 LETTER = {True: plain("letters", (0.9, 0.9, 0.86), glow=0.4), False: plain("dark letters", (0.03, 0.03, 0.04))}
 
 
@@ -137,7 +159,7 @@ def building(o, along, out, width, floors, low, high, style, name=None):
     for i in range(k + 1): u = i * s; b.box(max(0, u - 0.35), min(width, u + 0.35), -6.0, 0, 0, G, low)
     b.box(0, width, -6.0, 0, 3.15, G, low); b.box(0, width, -0.02, 0.1, G - 0.18, G, trim)
     for i in range(k):
-        u0, u1 = i * s + 0.35, (i + 1) * s - 0.35; b.box(u0, u1, -0.25, -0.02, 0, 0.38, low); w.box(u0, u1, -0.16, -0.14, 0.38, 3.15, PANE)
+        u0, u1 = i * s + 0.35, (i + 1) * s - 0.35; b.box(u0, u1, -0.25, -0.02, 0, 0.38, low); w.poly([(u0, -0.15, 0.38), (u1, -0.15, 0.38), (u1, -0.15, 3.15), (u0, -0.15, 3.15)], [(0, 1, 2, 3)], PANE)
         for q in [u0, u1 - 0.06] + [u0 + (u1 - u0) * j / 3 for j in (1, 2)]: w.box(q, q + 0.06, -0.2, -0.1, 0.38, 3.15, style["frame"])
         w.box(u0, u1, -0.2, -0.1, 2.5, 2.56, style["frame"])
         if i == door: c = (u0 + u1) / 2; w.box(c - 0.55, c + 0.55, -0.14, -0.06, 0.02, 2.5, style["frame"]); w.box(c - 0.45, c + 0.45, -0.07, -0.05, 0.12, 2.4, DARK); w.box(c + 0.3, c + 0.34, -0.05, 0.02, 0.8, 1.4, STEEL)
@@ -146,7 +168,10 @@ def building(o, along, out, width, floors, low, high, style, name=None):
             for z in (0.5, 1.05, 1.6, 2.15):
                 if v > -2 and z > R.choice((0.6, 1.2, 2.3)): continue
                 inn.box(u0 + 0.2, u1 - 0.2, v - 0.2, v + 0.2, z - 0.03, z, WHITE); u = u0 + 0.25
-                while u < u1 - 0.45: a = R.uniform(0.08, 0.3); inn.box(u, u + a, v - 0.15, v + 0.15, z, z + R.uniform(0.12, 0.45), R.choice(GOODS)); u += a + R.uniform(0.01, 0.12)
+                m, hi = R.choice(GOODS), R.uniform(0.12, 0.38)
+                while u < u1 - 0.35:
+                    if R.random() < 0.22: m, hi = R.choice(GOODS), R.uniform(0.1, 0.4)
+                    a = R.uniform(0.05, 0.13); inn.box(u, u + a, v - 0.15 + R.uniform(0, 0.08), v + 0.15, z, z + hi * R.uniform(0.85, 1.05), m); u += a + R.uniform(0.004, 0.03)
     b.box(0, width, -D, 0, G, top, high); b.box(-0.02, width + 0.02, -D, 0.14, top, top + 0.22, trim); b.box(0, width, -0.25, 0, top + 0.2, top + R.uniform(0.6, 1.0), high)
     n = max(2, round(width / style.get("pitch", 3.0))); s = width / n; bal, odd = Batch(o, along, out), R.randrange(2)
     for f in range(floors):
@@ -181,38 +206,27 @@ def building(o, along, out, width, floors, low, high, style, name=None):
 
 
 # ------------------------------------------------------------ cars, trees, things on the pavement
-def car(x, y, way):
-    """Body drawn from side and top lines, rounded, with real gaps for the wheels."""
-    paint, no, kind = R.choice(PAINT), number(6), R.randrange(3); b = Batch((x, y), (way, 0), (0, 1)); L = (4.25, 4.55, 4.7)[kind]; H = (1.48, 1.45, 1.72)[kind]
-    belt, hood = H * 0.62, H * 0.60; f, r = L / 2, -L / 2                                                      # front at +u
-    roof = np.array([[r, 0.62 * H], [r + 0.12, 0.66 * H], [r + (0.25 if kind != 1 else 0.85), 0.68 * H], [r + (0.75 if kind != 1 else 1.45), 0.97 * H], [r + 1.6, H], [f - 1.95, 0.985 * H], [f - 1.15, 0.67 * H], [f - 0.35, 0.58 * H], [f - 0.06, 0.48 * H], [f, 0.38 * H]])
-    us = np.unique(np.concatenate([np.linspace(r, f, 60), roof[:, 0]])); half = lambda u: 0.89 * (1 - 0.13 * abs(2 * u / L) ** 5); rows, ring = [], 9
-    for u in us:
-        zr = np.interp(u, roof[:, 0], roof[:, 1]); w = half(u); zb = min(belt, zr); inn = (zr - zb) * 0.34; sill = 0.2 + 0.12 * max(0, abs(2 * u / L) - 0.8) / 0.2
-        rows.append([(w * 0.93, sill), (w * 0.99, sill + 0.12), (w, (sill + zb) / 2 + 0.05), (w * 0.985, zb - 0.06), (w * 0.965, zb), (w * 0.955 - inn * 0.5, zb + (zr - zb) * 0.5), (w * 0.94 - inn, zb + (zr - zb) * 0.93), (w * 0.8 - inn, zr), (0, zr + 0.015)])
-    arches = (r + 0.82, f - 0.85)
-    for i in range(len(us) - 1):
-        um = (us[i] + us[i + 1]) / 2
-        for sg in (-1, 1):
-            for j in range(ring - 1):
-                a, c, d, e = rows[i][j], rows[i + 1][j], rows[i + 1][j + 1], rows[i][j + 1]
-                if j < 3 and any(abs(um - q) < (0.4, 0.38, 0.28)[j] for q in arches): continue
-                zt = np.interp(um, roof[:, 0], roof[:, 1]); cabin = zt > belt + 0.12; slope = um > f - 1.93 or um < roof[3][0]; pillar = min(abs(um - q) for q in (f - 1.95, r + 1.75 + 0.35, roof[3][0] + 0.08)) < 0.055
-                m = DARK if cabin and ((j in (5,) and not pillar and not slope) or (j == 4 and not pillar and not slope) or (j == 7 and slope)) else paint
-                if j in (2,) and um > f - 0.3: m = WHITE
-                if j in (2, 3) and um < r + 0.12: m = LAMPRED
-                b.poly([(us[i], sg * a[0], a[1]), (us[i + 1], sg * c[0], c[1]), (us[i + 1], sg * d[0], d[1]), (us[i], sg * e[0], e[1])], [(0, 1, 2, 3)], m)
-    for k, u in ((0, us[0]), (-1, us[-1])): b.poly([(u, sg * p[0], p[1]) for sg in (-1, 1) for p in (rows[k] if sg < 0 else rows[k][::-1])], [tuple(range(2 * ring))], paint)
-    b.box(r + 0.2, f - 0.2, -0.72, 0.72, 0.22, 0.6, BLACK); b.box(f - 0.03, f + 0.012, -0.5, 0.5, 0.3, 0.5, BLACK); b.box(r - 0.012, r + 0.02, -0.26, 0.26, 0.55, 0.67, WHITE); b.box(f, f + 0.02, -0.26, 0.26, 0.36, 0.47, WHITE)
-    for sg in (-1, 1): b.box(f - 1.55, f - 1.35, sg * 0.99 - 0.09, sg * 0.99 + 0.09, belt, belt + 0.14, paint)
-    o = b.done("car", no, True); wh = Batch((x, y), (way, 0), (0, 1))
-    for u in arches:
-        for v in (-0.78, 0.78):
-            for rad, wd, m in ((0.335, 0.11, RUBBER), (0.225, 0.118, CHROME), (0.07, 0.123, BLACK)):
-                q = [(u + rad * math.cos(6.28318 * j / 28), 0.335 + rad * math.sin(6.28318 * j / 28)) for j in range(28)]
-                wh.poly([(p, v + s, z) for s in (-wd, wd) for p, z in q], [tuple(range(28)), tuple(range(28, 56))] + [(j, (j + 1) % 28, 28 + (j + 1) % 28, 28 + j) for j in range(28)], m)
-            for j in range(5): a = 1.2566 * j; wh.poly([(u + 0.08 * math.cos(a + e), v + math.copysign(0.121, v), 0.335 + 0.08 * math.sin(a + e)) for e in (-0.5, 0.5)] + [(u + 0.2 * math.cos(a + e), v + math.copysign(0.121, v), 0.335 + 0.2 * math.sin(a + e)) for e in (0.35, -0.35)], [(0, 1, 2, 3)], BLACK)
-    wh.done("wheels", no)
+CARS, MOVING, LAST = {}, [], []
+BODY = {"119c5e": "mat_body", "480c07": "paint", "4a169a": "Material.023", "9482f2": "Material.004", "95f32d": "Material.072", "b72119": "Main_Body", "c2fd07": "CarPaint"}     # plain paint: any colour
+SHIFT = {"6c2f64": ("CarExtirior", [(0.5, 1), (0.5, 0.0), (0.12, 0.75)]), "72f366": ("paint_low", [(0.5, 0.0), (0.5, 0.35), (0.98, 0.8)]), "d4ac03": ("material.001", [(0.5, 1), (0.5, 0.3)]), "bec38f": ("Body", [(0.5, 0.25), (0.5, 0.0)])}     # painted in a picture: turn its hue, take out colour
+def car(x, y, way, z, moves=0.0):
+    """One of eleven modelled cars (sim/cars.py), its wheels on the road at height z. moves: metres per second, only in the video."""
+    if not CARS:
+        with bpy.data.libraries.load(f"{AS}/cars/cars.blend") as (a, b): b.objects = list(a.objects)
+        CARS.update({o.name[4:10]: o for o in b.objects})
+    k = R.choice([q for q in ["119c5e", "119c5e", "480c07", "480c07", "4a169a", "6c2f64", "6c2f64", "bec38f", "72f366", "9482f2", "95f32d", "b72119", "c2fd07", "d4ac03", "d4ac03"] if q not in LAST[-4:]]); LAST.append(k); src = CARS[k]
+    o = bpy.data.objects.new("car", src.data); o.location, o.rotation_euler, o.pass_index = (x, y + R.uniform(-0.08, 0.08), z), (0, 0, (0 if way > 0 else math.pi) + R.uniform(-0.02, 0.02)), number(6); scene.collection.objects.link(o)
+    want, c = (BODY.get(k), R.choice(range(len(PAINT)))) if k in BODY else (SHIFT[k][0], R.choice(SHIFT[k][1]))
+    for i, sl in enumerate(o.material_slots):
+        if not sl.material or sl.material.name.split(".blend")[0] != want: continue
+        nm = f"{k}-{c}"; m = bpy.data.materials.get(nm)
+        if not m:
+            m = sl.material.copy(); m.name = nm; n, l = m.node_tree.nodes, m.node_tree.links; q = next(t for t in n if t.type == "BSDF_PRINCIPLED").inputs["Base Color"]
+            if k in BODY: [l.remove(t) for t in list(q.links)]; q.default_value = (*COLOUR[c], 1)
+            elif q.links: h = n.new("ShaderNodeHueSaturation"); h.inputs["Hue"].default_value, h.inputs["Saturation"].default_value = c; t = q.links[0].from_socket; l.new(t, h.inputs["Color"]); l.new(h.outputs[0], q)
+        sl.link = "OBJECT"; sl.material = m
+    if moves: MOVING.append((o, x, way * moves))
+    return o
 
 
 def load(name, want):
@@ -221,23 +235,51 @@ def load(name, want):
 
 
 def put(src, x, y, z=0.0, turn=0.0, size=1.0, no=0):
-    o = bpy.data.objects.new(src.name, src.data); o.location, o.rotation_euler, o.scale, o.pass_index = (x, y, z), (0, 0, turn), (size,) * 3, no; scene.collection.objects.link(o); return o
+    o = bpy.data.objects.new(src.name, src.data); o.location, o.rotation_euler, o.scale, o.pass_index = (x, y, z), (0, 0, turn), size if isinstance(size, tuple) else (size,) * 3, no; scene.collection.objects.link(o); return o
+
+
+PROPS = {}
+def prop(name, x, y, z=0.0, turn=None, size=1.0, parts=None, no=None):
+    """A scanned thing, standing on z."""
+    if name not in PROPS:
+        with bpy.data.libraries.load(f"{AS}/{name}/{name}.blend") as (a, b): b.objects = [n for n in a.objects if parts is None or n in parts]
+        q = [o for o in b.objects if o and o.type == "MESH"]; PROPS[name] = (q, min(min(v.co.z for v in o.data.vertices) for o in q))
+    q, low = PROPS[name]; no = no or number(7); t = R.uniform(0, 6.28) if turn is None else turn
+    for o in q: put(o, x, y, z - low * size, t, size, no)
+
+
+def heap(x, y, along=1.6, z=0.0):
+    """What gathers in front of a shop: boxes, crates, bags, a plant, a board."""
+    kind = R.random()
+    if kind < 0.45:
+        for _ in range(R.randrange(3, 7)):
+            u, v, s = x + R.uniform(-along / 2, along / 2), y + R.uniform(-0.18, 0.18), R.uniform(0.9, 1.35); t = R.uniform(-0.3, 0.3); prop("cardboard_box_01", u, v, z, t, s)
+            if R.random() < 0.6: prop("cardboard_box_01", u + R.uniform(-0.05, 0.05), v, z + 0.34 * s, t + R.uniform(-0.3, 0.3), s * 0.95)
+    elif kind < 0.65: [prop("plastic_crate_01", x + 0.45 * i, y, z + 0.26 * j, 1.57 + R.uniform(-0.05, 0.05)) for i in range(3) for j in range(R.randrange(1, 5))]
+    elif kind < 0.8: [prop("trashbag", x + R.uniform(-0.6, 0.6), y + R.uniform(-0.15, 0.15), z, None, R.uniform(0.9, 1.3)) for _ in range(3)]
+    elif kind < 0.92: prop("potted_plant_01", x, y, z, None, R.uniform(1.0, 1.4))
+    else: prop("standing_chalkboard_01", x, y, z, R.uniform(-0.3, 0.3))
+
+
+def cover(x, y, z): prop("water_manhole_cover", x, y, z - 0.035, None, 1.0, no=1001)
 
 
 TREES = {}
 def tree(x, y, high, autumn=False):
     """Scanned tree. Bark below 3.2 m counts as trunk, the rest as crown (sorted out in shot())."""
-    name, full = ("jacaranda_tree", 19.5) if R.random() < 0.7 or not autumn else ("island_tree_01", 5.0)
+    name, full = "jacaranda_tree", 19.5
     if name not in TREES:
         TREES[name] = load(name, [name + "_LOD1"])[name + "_LOD1"]
         for m in TREES[name].data.materials:
             if "leaves" not in m.name: m.pass_index = 3
             else:
-                m.pass_index = 4
+                m.pass_index = 4; n, l = m.node_tree.nodes, m.node_tree.links
+                if not autumn:                                                                            # lighter, sunlit green
+                    b = next(q for q in n if q.type in ("BSDF_PRINCIPLED", "GROUP")); i = next(q for q in b.inputs if q.type == "RGBA" and q.links); h = n.new("ShaderNodeHueSaturation"); h.inputs["Hue"].default_value, h.inputs["Saturation"].default_value, h.inputs["Value"].default_value = 0.485, 1.05, 2.1; src = i.links[0].from_socket; l.new(src, h.inputs["Color"]); l.new(h.outputs[0], i)
                 if autumn:
                     n, l = m.node_tree.nodes, m.node_tree.links; b = next(q for q in n if q.type in ("BSDF_PRINCIPLED", "GROUP")); i = next(q for q in b.inputs if q.type == "RGBA" and q.links); s = i.links
                     if s: h = n.new("ShaderNodeHueSaturation"); h.inputs["Hue"].default_value, h.inputs["Saturation"].default_value, h.inputs["Value"].default_value = R.uniform(0.4, 0.44), 1.3, 2.2; src = s[0].from_socket; l.new(src, h.inputs["Color"]); l.new(h.outputs[0], i)
-    count[3] += 1; put(TREES[name], x, y, 0.1, R.uniform(0, 6.28), high / full * R.uniform(0.9, 1.1), 3500 + count[3])
+    count[3] += 1; put(TREES[name], x, y, 0.02, R.uniform(0, 6.28), (high / full * 0.6 * R.uniform(0.9, 1.15), high / full * 0.6 * R.uniform(0.9, 1.15), high / full), 3500 + count[3]); g = Batch(); g.box(x - 0.65, x + 0.65, y - 0.55, y + 0.55, -0.1, 0.006, SOIL); g.done("soil", 1001)
 
 
 LEAF = leaf("palm leaf", (0.09, 0.17, 0.04)); BARK = None
@@ -276,7 +318,7 @@ def pole(x, y, h=7.0, m=None, arm=0, sign=None):
     if sign: g = Batch(); g.box(x - 0.02, x + 0.03, y - 0.32, y + 0.32, 2.4, 3.0, sign); g.done("plate", number(5))
 
 
-def bin_(x, y): b = Batch(); b.box(x - 0.25, x + 0.25, y - 0.22, y + 0.22, 0, 1.15, BLACK); b.box(x - 0.27, x + 0.27, y - 0.24, y + 0.24, 1.15, 1.22, STEEL); b.done("bin", number(7), bevel=0.02)
+def bin_(x, y): b = Batch(); b.rod(x, y, 0, 0.06, 0.2, 0.2, BLACK, 28); b.rod(x, y, 0.06, 0.98, 0.25, 0.27, plain("bin", (0.03, 0.055, 0.04), 0.5), 28); b.rod(x, y, 0.98, 1.05, 0.29, 0.28, STEEL, 28); b.rod(x, y, 1.05, 1.2, 0.27, 0.1, BLACK, 28); b.done("bin", number(7), bevel=0.008)
 
 
 def cafe(x, y, sets):
@@ -310,70 +352,76 @@ def deira():
     """Pavement 3.7 m wide with shops right beside it, a kerb, two lanes, parked cars on the far side."""
     road, slab, slab2, kerb = scan("asphalt_02", 3.0, (1.5, 1.48, 1.42)), scan("brick_pavement_02", 1.8, (1.25, 1.15, 1.0)), scan("concrete_pavement", 2.5), scan("concrete_wall_008", 2.0)
     g = ground([(-1.5, 3, 0.0, slab), (-1.72, -1.5, 0.01, kerb), (-9.3, -1.72, -0.13, road), (-9.5, -9.3, 0.01, kerb), (-13, -9.5, 0.0, slab2)], road); g.box(26, 33, 3, 90, -0.4, -0.1, road); g.box(26, 33, -90, -13, -0.4, -0.1, road)
-    for x in np.arange(-FAR, FAR, 5): g.box(x, x + 2.2, -5.0, -4.9, -0.13, -0.126, WHITE)
-    g.box(6.4, 7.2, -0.9, -0.3, 0, 0.004, STEEL); g.done("ground", 1001)
-    walls = [scan(t, 3.0, c) for t, c in (("yellow_plaster", (1.05, 1.0, 0.85)), ("beige_wall_001", (1.25, 1.18, 1.0)), ("painted_plaster_wall", (1.1, 1.0, 0.85)), ("white_stucco", (0.95, 0.88, 0.75)), ("grey_plaster_02", (1.35, 1.3, 1.2)))]; trim = scan("concrete_wall_008", 3.0, (1.3, 1.25, 1.15)); tin = scan("painted_metal_shutter", 2.0, (0.8, 0.8, 0.8))
+    for x in np.arange(-FAR, FAR, 5): g.box(x, x + 2.2, -5.0, -4.9, -0.13, -0.126, LINE)
+    g.done("ground", 1001); cover(6.8, -0.6, 0.0); [cover(x, y, -0.13) for x, y in ((-7, -6.5), (12, -3.2), (31, -6.4))]
+    walls = [scan(t, 3.0, c, wall=True) for t, c in (("yellow_plaster", (1.45, 1.4, 1.25)), ("beige_wall_001", (1.6, 1.52, 1.36)), ("painted_plaster_wall", (1.4, 1.3, 1.15)), ("white_stucco", (1.15, 1.12, 1.04)), ("grey_plaster_02", (1.35, 1.3, 1.2)))]; trim = scan("concrete_wall_008", 3.0, (1.3, 1.25, 1.15)); tin = scan("painted_metal_shutter", 2.0, (0.8, 0.8, 0.8))
     def make(o, a, n, w, near=False):
         st = dict(trim=trim, frame=R.choice([BLACK, FRAME, STEEL]), balcony=R.choice([0, 2, 3]), solid=R.random() < 0.6, ac=0.45, flags=0.5, half=R.choice([0.6, 0.8]), pitch=R.uniform(2.8, 3.6), floor=3.1)
         if near: st.update(canopy=1.2, canopy_mat=tin)
         building(o, a, n, w, R.randrange(3, 8), R.choice(walls), R.choice(walls), st, "SOLANO HARDWARE" if near and -4 < o[0] < 8 else None)
     row(2.3, -1, -120, 130, lambda *q: make(*q, near=True), [(26, 33)]); row(-13, 1, -120, 130, make, [(26, 33)])
-    for y0, d in ((20, 1), (-31, -1)):
+    for y0, d in ((17, 1), (-44, -1)):
         for j in range(3): building((26, y0 + d * j * 17), (0, 1), (1, 0), 16, R.randrange(3, 7), walls[1], R.choice(walls), dict(trim=trim, frame=FRAME, ac=0.4)); building((33, y0 + d * j * 17), (0, 1), (-1, 0), 16, R.randrange(3, 7), walls[2], R.choice(walls), dict(trim=trim, frame=FRAME, ac=0.4))
     for x in np.arange(-100, 110, 5.3):
-        if not 22 < x < 37 and R.random() < 0.8: car(x + R.uniform(-0.3, 0.3), -8.2, 1)
-    for x in (-31, -12, 13, 52): car(x, -3.4, -1)
+        if not 22 < x < 37 and R.random() < 0.85: car(x + R.uniform(-0.3, 0.3), -8.2, 1, -0.13)
+    for x in (-31, -12, 13, 52): car(x, -3.3, -1, -0.13, 4.0)
+    for x in (-3.4, 2.6, 7.7, 11.9, 17.6, 40, 48): heap(x, 1.72)
+    for x in (-15, 4.6, 18.4, 39, 61): prop(R.choice(["utility_box_01", "utility_box_02"]), x, -12.4, 0.0, 0.0)
+    for x in (-6, 9, 15.2, 44): heap(x, -12.3)
     for x in np.arange(-94, 110, 9.4):
         if not 23 < x < 36: palm(x + R.uniform(-0.6, 0.6), -10.3)
     for x in np.arange(-90, 110, 17): pole(x + 4, -1.15, 6.5, STEEL, -1.8, R.choice(SIGNBACK))
     for x in (9.5, 21, -8): bin_(x, -1.1)
-    sky("kloofendal_48d_partly_cloudy_puresky", 60, 1.0); return 1.1
+    sky("kloofendal_48d_partly_cloudy_puresky", 171, 1.0); return 2.25, 2600, (0.6, 0.62, 0.62)
 
 
 def bristol():
     """A wide paved street without cars. Stone blocks, window strips with green panels, a long canopy on the right, white poles, autumn trees."""
-    slab, light, road = scan("concrete_pavement_02", 2.4, (0.95, 1.0, 1.08)), scan("concrete_pavement", 2.6, (1.2, 1.12, 1.0)), scan("asphalt_02", 3.0)
+    slab, light, road = scan("concrete_pavement_02", 2.4, (0.95, 1.0, 1.08)), scan("concrete_pavement", 2.6, (1.08, 1.08, 1.08)), scan("asphalt_02", 3.0)
     g = ground([(-7, 6.5, 0.0, slab), (-12, -7, 0.004, light), (6.5, 11, 0.004, light)], road)
     for x in np.arange(-96, 100, 12): g.box(x, x + 0.45, -7, 6.5, 0, 0.003, light)
-    g.box(4.2, 5.4, 1.2, 2.1, 0, 0.005, STEEL); g.done("ground", 1001)
-    stone = [scan("large_sandstone_blocks_01", 3.2, (1.25, 1.15, 1.0)), scan("white_sandstone_blocks_02", 3.0, (1.15, 1.05, 0.9)), scan("beige_wall_001", 3.0, (1.25, 1.12, 0.92)), scan("factory_brick", 2.5)]; trim = scan("concrete_wall_008", 3.0, (1.35, 1.3, 1.2)); green = plain("green panel", (0.18, 0.27, 0.23), 0.4)
+    g.done("ground", 1001); [cover(x, y, 0.0) for x, y in ((4.8, 1.6), (15, -2.2), (-6, -3))]
+    stone = [scan("large_sandstone_blocks_01", 3.2, (1.25, 1.15, 1.0), wall=True), scan("white_sandstone_blocks_02", 3.0, (1.15, 1.05, 0.9), wall=True), scan("beige_wall_001", 3.0, (1.25, 1.12, 0.92), wall=True), scan("factory_brick", 2.5)]; trim = scan("concrete_wall_008", 3.0, (1.35, 1.3, 1.2)); green = plain("green panel", (0.18, 0.27, 0.23), 0.4)
     def make(o, a, n, w, canopy=0.0):
         st = dict(trim=trim, frame=R.choice([WHITE, FRAME]), strips=R.random() < 0.7, panel=green, half=1.05, panes=3, pitch=3.4, floor=3.5, ground=4.6, sill=1.0, bay=6.5)
         if canopy: st.update(canopy=canopy, canopy_mat=BLACK)
         building(o, a, n, w, R.randrange(3, 6), stone[1], R.choice(stone), st, "MARLOW & FINCH" if canopy and -6 < o[0] < 10 else None)
     row(-12, 1, -120, 130, lambda *q: make(*q, canopy=2.6), [(-26, -14)]); row(11, -1, -120, 130, make, [(24, 34)])
-    for j in range(3): building((-26, -29 - 17 * j), (0, 1), (1, 0), 16, 4, stone[0], stone[0], dict(trim=trim, frame=WHITE)); building((-14, -29 - 17 * j), (0, 1), (-1, 0), 16, 4, stone[2], stone[2], dict(trim=trim, frame=WHITE)); building((24, 12 + 17 * j), (0, 1), (1, 0), 16, 4, stone[2], stone[3], dict(trim=trim, frame=WHITE)); building((34, 12 + 17 * j), (0, 1), (-1, 0), 16, 4, stone[1], stone[1], dict(trim=trim, frame=WHITE))
-    for x, y in ((-34, 4.5), (-20, 4.5), (13, 4.6), (27, 4.4), (41, 4.6), (19, -5.2), (48, -5.2), (62, 4.5), (70, -5.2), (-48, -5)): tree(x, y, R.uniform(7, 9.5), True)
+    for j in range(3): building((-26, -43 - 17 * j), (0, 1), (1, 0), 16, 4, stone[0], stone[0], dict(trim=trim, frame=WHITE)); building((-14, -43 - 17 * j), (0, 1), (-1, 0), 16, 4, stone[2], stone[2], dict(trim=trim, frame=WHITE)); building((24, 26 + 17 * j), (0, 1), (1, 0), 16, 4, stone[2], stone[3], dict(trim=trim, frame=WHITE)); building((34, 26 + 17 * j), (0, 1), (-1, 0), 16, 4, stone[1], stone[1], dict(trim=trim, frame=WHITE))
+    for x, y in ((-34, 4.5), (-20, 4.5), (13, 4.6), (27, 4.4), (41, 4.6), (19, -5.2), (48, -5.2), (62, 4.5), (70, -5.2), (-48, -5)): tree(x, y, R.uniform(9, 12), True)
     for x in np.arange(-88, 100, 11): pole(x + 3, -6.2, 7.5, WHITE)
     for x in np.arange(-80, 100, 22): pole(x + 7, 5.6, 6.0, BLACK, -1.2, R.choice(SIGNBACK))
     seats = load("modular_street_seating", ["seat", "legs_single", "legs_double", "seat_back"]); box = load("planter_box_01", ["planter_box_01"])["planter_box_01"]
     for x, y in ((10, -4), (-9, 3.2), (24, 1.5)):
         no = number(7); b = Batch(); [b.box(x - 1.1, x + 1.1, y - 0.25 + i * 0.17, y - 0.11 + i * 0.17, 0.42, 0.47, plain("timber", (0.25, 0.14, 0.07))) for i in range(3)]; [b.box(x + e - 0.04, x + e + 0.04, y - 0.22, y + 0.22, 0, 0.42, BLACK) for e in (-0.9, 0.9)]; b.done("bench", no); put(box, x + 1.9, y, 0, 0.0, 1.3, number(7))
     for x, y in ((6.5, 5.3), (17, -6.6), (-13, 5.2)): bin_(x, y)
-    sky("kloofendal_overcast_puresky", 40, 1.0); return 1.2
+    sky("kloofendal_overcast_puresky", 40, 1.0); return 1.55, 5000, (0.6, 0.64, 0.7)
 
 
 def shanghai():
     """Pavement under plane trees: brick and stone fronts right beside it, trees at the kerb on both sides, dappled light."""
     road, slab, kerb = scan("worn_asphalt", 3.0, (1.3, 1.3, 1.3)), scan("concrete_pavement", 2.2, (0.95, 0.95, 0.98)), scan("concrete_wall_008", 2.0)
-    g = ground([(-3.2, 2.4, 0.0, slab), (2.4, 2.6, 0.01, kerb), (2.6, 12.0, -0.13, road), (12.0, 12.2, 0.01, kerb), (12.2, 16.5, 0.0, slab)], road); g.box(-FAR, FAR, 2.72, 2.84, -0.13, -0.126, plain("yellow line", (0.6, 0.42, 0.05)))
-    for x in np.arange(-FAR, FAR, 6): g.box(x, x + 2.5, 7.25, 7.35, -0.13, -0.126, WHITE)
+    g = ground([(-3.2, 2.4, 0.0, slab), (2.4, 2.6, 0.01, kerb), (2.6, 12.0, -0.13, road), (12.0, 12.2, 0.01, kerb), (12.2, 16.5, 0.0, slab)], road); g.box(-FAR, FAR, 2.72, 2.84, -0.13, -0.126, worn("yellow line", (0.6, 0.42, 0.05)))
+    for x in np.arange(-FAR, FAR, 6): g.box(x, x + 2.5, 7.25, 7.35, -0.13, -0.126, LINE)
     g.done("ground", 1001)
-    walls = [scan("brick_wall_001", 2.6, (1.1, 0.95, 0.9)), scan("red_brick_03", 2.4), scan("grey_plaster_02", 3.0, (1.2, 1.17, 1.1)), scan("beige_wall_001", 3.0, (1.15, 1.08, 0.95)), scan("white_sandstone_blocks_02", 3.0)]; trim = scan("concrete_wall_008", 3.0, (1.1, 1.08, 1.0))
+    walls = [scan("brick_wall_001", 2.6, (1.1, 0.95, 0.9), wall=True), scan("red_brick_03", 2.4, wall=True), scan("grey_plaster_02", 3.0, (1.2, 1.17, 1.1), wall=True), scan("beige_wall_001", 3.0, (1.15, 1.08, 0.95), wall=True), scan("white_sandstone_blocks_02", 3.0, wall=True)]; trim = scan("concrete_wall_008", 3.0, (1.1, 1.08, 1.0))
     def make(o, a, n, w): building(o, a, n, w, R.randrange(2, 6), R.choice(walls), R.choice(walls), dict(trim=trim, frame=R.choice([BLACK, BLACK, FRAME]), balcony=R.choice([0, 0, 3]), ac=0.25, flags=0.25, half=R.choice([0.55, 0.8]), pitch=R.uniform(2.6, 3.3), floor=3.2, panes=2), "NORTH QUAY TEA" if n[1] > 0 and -4 < o[0] < 9 else None)
     row(-3.2, 1, -120, 130, make, [(36, 42)]); row(16.5, -1, -120, 130, make, [(-20, -12)])
-    for x in np.arange(-90, 100, 7.4): tree(x + R.uniform(-0.6, 0.6), 1.75, R.uniform(9, 11)); tree(x + 3 + R.uniform(-0.6, 0.6), 12.9, R.uniform(9, 11))
+    for x in np.arange(-90, 100, 9.5): tree(x + R.uniform(-0.6, 0.6), 1.75, R.uniform(13, 16)); tree(x + 4 + R.uniform(-0.6, 0.6), 12.95, R.uniform(13, 16))
     for x in np.arange(-90, 100, 6.1):
-        if R.random() < 0.55: car(x, 11.0, -1)
-    for x in (-17, 22, 49): car(x, 4.4, 1)
+        if R.random() < 0.55: car(x, 10.9, -1, -0.13)
+    for x in (-17, 22, 49): car(x, 4.9, 1, -0.13, 5.0)
+    for x in (-3.4, 9.6, 17.2, 33): heap(x, -2.75)
+    for x in (4.4, 26): prop("utility_box_02", x, 2.0, 0.0, 3.14)
+    [cover(x, y, z) for x, y, z in ((3.1, 0.9, 0.0), (9, 6.2, -0.13), (-8, 9, -0.13))]
     for x in np.arange(-85, 100, 20): pole(x + 6, 2.1, 6.5, BLACK, 2.0, SIGNBACK[0])
     sets = load("outdoor_table_chair_set_01", ["outdoor_table_chair_set_01_table", "outdoor_table_chair_set_01_chair_01", "outdoor_table_chair_set_01_chair_02"]); box = load("planter_box_01", ["planter_box_01"])["planter_box_01"]
     for x in (-6, 5.2, 14, 27): cafe(x, -2.3, sets)
     for x in (8.3, 19, -11): bin_(x, 1.6); put(box, x + 2.4, -2.7, 0.0, 0, 1.4, number(7))
-    sky("kloofendal_43d_clear_puresky", 200, 1.0); return 2.3
+    sky("kloofendal_43d_clear_puresky", -61, 1.0); return 2.75, 900, (0.5, 0.56, 0.5)
 
 
-exposure = globals()[NAME]()
+exposure, HAZE, AIR = globals()[NAME]()                                                                   # exposure in stops; haze: metres until 63% is air, and its colour
 
 # ------------------------------------------------------------ camera and rendering, on the processor: the graphics card belongs to the sprint
 cam = bpy.data.cameras.new("cam"); co = bpy.data.objects.new("cam", cam); scene.collection.objects.link(co); scene.camera = co
@@ -387,14 +435,19 @@ co.rotation_euler = (math.radians(90), 0, math.radians(-90)); cam.clip_end, cam.
 scene.render.engine = "CYCLES"; cy = scene.cycles; cy.device, cy.use_denoising, cy.max_bounces, cy.diffuse_bounces, cy.transparent_max_bounces, cy.use_adaptive_sampling, cy.sample_clamp_indirect = "CPU", True, 6, 3, 12, True, 8.0
 cy.adaptive_threshold = 0.03; scene.render.threads_mode, scene.render.threads = "FIXED", 28
 scene.view_settings.view_transform, scene.view_settings.exposure = "AgX", exposure
-try: scene.view_settings.look = "AgX - Medium High Contrast"
-except TypeError as e: print("look", e)
-vl = bpy.context.view_layer; r = scene.render; r.resolution_percentage, r.use_persistent_data = 100, True
+scene.view_settings.look = "AgX - Medium High Contrast"; vl = bpy.context.view_layer; vl.use_pass_z = True
+def air():
+    """More air, less colour with distance: 1 - exp(-distance / HAZE), not on the sky itself."""
+    t = bpy.data.node_groups.new("air", "CompositorNodeTree"); scene.compositing_node_group = t; n, l = t.nodes, t.links; t.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor"); a, o = n.new("CompositorNodeRLayers"), n.new("NodeGroupOutput")
+    e = n.new("ShaderNodeMath"); e.operation = "MULTIPLY"; e.inputs[1].default_value = -1 / HAZE; l.new(a.outputs["Depth"], e.inputs[0]); x = n.new("ShaderNodeMath"); x.operation = "EXPONENT"; l.new(e.outputs[0], x.inputs[0]); d = n.new("ShaderNodeMath"); d.operation = "SUBTRACT"; d.inputs[0].default_value = 1; l.new(x.outputs[0], d.inputs[1])
+    k = n.new("ShaderNodeMath"); k.operation = "MULTIPLY"; l.new(d.outputs[0], k.inputs[0]); sky_ = n.new("ShaderNodeMath"); sky_.operation = "LESS_THAN"; sky_.inputs[1].default_value = 4000; l.new(a.outputs["Depth"], sky_.inputs[0]); l.new(sky_.outputs[0], k.inputs[1])
+    m = n.new("ShaderNodeMix"); m.data_type = "RGBA"; l.new(k.outputs[0], m.inputs[0]); l.new(a.outputs["Image"], m.inputs[6]); m.inputs[7].default_value = (*AIR, 1); l.new(m.outputs[2], o.inputs[0])
+air(); r = scene.render; r.resolution_percentage, r.use_persistent_data = 100, True
 
 
 def shot(x, width, samples, tall, path, layers):
     pano(tall); co.location = (x, 0, 1.65); r.resolution_x, r.resolution_y = width, round(width * tall / 360); cy.samples = samples; s = r.image_settings
-    vl.use_pass_z = vl.use_pass_object_index = vl.use_pass_material_index = layers
+    vl.use_pass_object_index = vl.use_pass_material_index = layers
     def kind(k):
         if hasattr(s, "media_type"): s.media_type = k
     if not layers: kind("IMAGE"); s.file_format, s.quality, s.color_mode = "JPEG", 93, "RGB"; r.filepath = path + ".jpg"; bpy.ops.render.render(write_still=True); return
@@ -415,10 +468,12 @@ if MODE == "spots":
     W, N = int(argv[3]) if len(argv) > 3 else 2880, int(argv[4]) if len(argv) > 4 else 64
     for x in argv[2].split(","): shot(float(x), W, N, 120.0, f"{OUT}/spot_{float(x):05.1f}", True); print("SPOT", x, flush=True)
 elif MODE == "photo":
-    cam.type, cam.angle = "PERSP", math.radians(72); co.location = (0, 0, 1.65); co.rotation_euler = (math.radians(91), 0, math.radians(float(argv[2]) - 90)); r.resolution_x, r.resolution_y, cy.samples = 960, 540, 48; s = r.image_settings; s.file_format = "JPEG"; r.filepath = os.path.abspath(argv[3]); bpy.ops.render.render(write_still=True)
+    W = int(argv[5]) if len(argv) > 5 else 960; cam.type, cam.angle = "PERSP", math.radians(72); co.location = (float(argv[4]) if len(argv) > 4 else 0, 0, 1.65); r.resolution_x, r.resolution_y, cy.samples = W, W * 9 // 16, 48; s = r.image_settings; s.file_format = "JPEG"; s.quality = 93
+    for yaw in argv[2].split(","): co.rotation_euler = (math.radians(91), 0, math.radians(float(yaw) - 90)); r.filepath = os.path.abspath(argv[3].replace("%d", yaw)); bpy.ops.render.render(write_still=True)
 elif MODE == "video":
     metres, fps, W = float(argv[2]), int(argv[3]), int(argv[4]); N = int(metres / 1.4 * fps) + 1; os.makedirs(f"{OUT}/walk", exist_ok=True)
     for i in range(N):
         p = f"{OUT}/walk/{i:04d}"
+        for o, x0, v in MOVING: o.location.x = x0 + v * i / fps
         if not os.path.exists(p + ".jpg"): shot(i * 1.4 / fps, W, 24, 180.0, p, False)
         print("FRAME", i + 1, "of", N, flush=True)
