@@ -62,7 +62,8 @@ class Block:
             fit = lambda p: sum(any(len(v) > 2 and len(k) > 2 and (k.startswith(v) or v.startswith(k)) for v in words_of(p)) for k in key)      # ave = avenue
             best = max(refs, key=fit, default=None)
             if best is not None and fit(best) >= (1 if key == {"interior"} else min(2, len(key))):
-                self.refs[a.zone_id] = best
+                if a.kind != "interior" or key == {"interior"}:             # a picture of a café's street front isn't one of its room
+                    self.refs[a.zone_id] = best
         self.placed, self.doors, self.zones = [], [], {a.zone_id: a for a in self.router.anchors}
         (self.out / "panos").mkdir(parents=True, exist_ok=True)
 
@@ -72,7 +73,7 @@ class Block:
         t = self.router.route(room_id=None, pos_xyz=a.center_xyz, yaw=0.0, action_intent="")["prompt_station"]
         shop = next((b.facade_caption for b in self.ir.enterable_buildings if a.kind == "street" and b.street_index == self.streets.index(a) and zone not in self.refs), "")
         if shop:                                                            # a street without a picture still has to show its shop
-            t = t.replace("Surrounded", "One building is a shop with a shut entrance door: " + re.split(r"\bIn(?:side)?\b[:.]", shop)[0].split(". ", 1)[-1].strip().rstrip(".") + ". Surrounded", 1)
+            t = t.replace("Surrounded", "One building is a shop with a shut entrance door: " + re.split(r"\bIn(?:side)?\b[:.]", shop)[0].split(". ", 1)[-1].strip().rstrip(".").removesuffix(" In").rstrip(".") + ". Surrounded", 1)
         return (CROSS if corner else "") + t
 
     # ------------------------------------------------------------------ streets

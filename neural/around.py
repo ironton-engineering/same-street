@@ -76,9 +76,65 @@ def lean(x: torch.Tensor, wall: torch.Tensor, lat: torch.Tensor, span: int = 32)
     return float(a.median()), float(torch.quantile(a, 0.9))
 
 
+def uprights(L: torch.Tensor, gx: torch.Tensor, gy: torch.Tensor, lat: torch.Tensor, eye: float, far: float = 40.0) -> tuple[torch.Tensor, list]:
+    """Palms, lamp posts, signs, parasols: everything that stands on a thin foot. They are found from distance alone, as one piece bounded by
+    jumps. -> for every pixel of one, how far over the ground its foot is (nan elsewhere), and a list (heading column, distance, width of the foot, top)."""
+    import numpy as np
+    from scipy.ndimage import find_objects, label
+    link = 0.02                                                             # more than this from one pixel to the next is a jump
+    open_x = ((gx.abs() < link) & (gx != 0)).cpu().numpy(); open_y = ((gy.abs() < link) & (gy != 0)).cpu().numpy()
+    x, la = L[::2, ::2].cpu().numpy(), lat[::2].cpu().numpy()[:, None]
+    dist = np.exp(np.nan_to_num(x, nan=9.0))
+    rho, up = dist * np.cos(la), eye + dist * np.sin(la)
+    ok = np.isfinite(x) & (up > 1.1) & (rho < far)
+    right = open_x[::2, ::2] & open_x[::2, 1::2] & ok & np.roll(ok, -1, 1)
+    down = open_y[::2, ::2] & open_y[1::2, ::2] & ok; down[:-1] &= ok[1:]; down[-1] = False
+    h, w = x.shape
+    g = np.zeros((2 * h, 2 * w), bool); g[::2, ::2], g[::2, 1::2], g[1::2, ::2] = ok, right, down
+    lab = label(g)[0][::2, ::2]
+    ends = right[:, -1]                                                     # the panorama is a ring
+    for a, b in {(int(a), int(b)) for a, b in zip(lab[ends, -1], lab[ends, 0]) if a != b}:
+        lab[lab == a] = b
+    foot, found, rad = np.full((h, w), np.nan, np.float32), [], 2 * math.pi / w
+    count = np.bincount(lab.ravel())
+    for i, box in enumerate(find_objects(lab), 1):
+        if box is None or count[i] < 150:
+            continue
+        m = lab[box] == i
+        cols = np.arange(box[1].start, box[1].stop)
+        if box[1].start == 0 and box[1].stop == w:                          # across the edge of the panorama: turn it so that it is in one piece
+            turn = w // 2; m = np.roll(m, turn, 1); cols = np.roll(cols, turn)
+            r_, u_ = np.roll(rho[box], turn, 1), np.roll(up[box], turn, 1)
+        else:
+            r_, u_ = rho[box], up[box]
+        low, top = np.percentile(u_[m], 1), np.percentile(u_[m], 99)
+        if low > 3.5 or top < 2.2:
+            continue
+        zone = m & (u_ < low + 1.4)                                         # the lowest part that can be seen
+        rows = np.flatnonzero(zone.any(1))
+        r0 = float(np.median(r_[zone]))
+        if len(rows) * rad * r0 < 0.7:
+            continue
+        full = zone[rows].mean(0) > 0.5                                     # columns in which it is there all the way
+        edges = np.flatnonzero(np.diff(np.r_[0, full.astype(int), 0]))
+        runs = [(a, b) for a, b in zip(edges[::2], edges[1::2])]
+        wide = [(b - a) * rad * r0 for a, b in runs]
+        spread = zone.any(0).sum() * rad * r0
+        if not runs or max(wide) > 1.1 or sum(wide) > 2.5 or spread > 4 * max(1.0, sum(wide)):
+            continue
+        mid = np.array([(a + b) / 2 for a, b in runs])
+        r = np.array([np.median(r_[:, a:b][zone[:, a:b]]) for a, b in runs])
+        near = np.abs(np.arange(m.shape[1])[:, None] - mid).argmin(1)
+        foot[box] = np.where(np.roll(m, -(w // 2), 1) if box[1].start == 0 and box[1].stop == w else m,
+                             np.roll(r[near], -(w // 2)) if box[1].start == 0 and box[1].stop == w else r[near], foot[box])
+        found += [(int(cols[int(c)]) * 2, float(q), float(v), float(top)) for c, q, v in zip(mid, r, wide)]
+    out = torch.from_numpy(foot).to(L.device).repeat_interleave(2, 0).repeat_interleave(2, 1)
+    return torch.where(torch.isfinite(L), out, torch.nan), found
+
+
 @torch.no_grad()
 def whole(z: torch.Tensor, normal: torch.Tensor, cams: torch.Tensor, K: torch.Tensor, yaw0: float, eye: float, old: torch.Tensor | None = None,
-          h: int = H, w: int = W, tall: float = TALL, iters: int = 800) -> tuple[torch.Tensor, dict]:
+          h: int = H, w: int = W, tall: float = TALL, iters: int = 1200, turns: int = 4) -> tuple[torch.Tensor, dict]:
     """z N H W: depth of each view, camera-z metres, inf = sky, already roughly on one scale (station.solve_depths). normal N H W 3 in camera axes.
     old N H W: what earlier spots say these views should measure, nan elsewhere.
     -> metres along each ray of the panorama (inf = sky, nan = no view looked there), and what was found."""
@@ -93,7 +149,8 @@ def whole(z: torch.Tensor, normal: torch.Tensor, cams: torch.Tensor, K: torch.Te
     c, s = torch.log(torch.cos(lat)), torch.log(torch.sin(-lat).clamp(min=1e-4))
     wx, wy = torch.isfinite(gx).float(), torch.isfinite(gy).float()
     gx, gy = torch.nan_to_num(gx), torch.nan_to_num(gy)
-    wx, wy = wx * torch.where(gx.abs() > EDGE, 0.05, 1.0), wy * torch.where(gy.abs() > EDGE + (s - down(s)).abs()[:, None] * 2, 0.05, 1.0)
+    ex, ey = gx.abs() > EDGE, gy.abs() > EDGE + (s - down(s)).abs()[:, None] * 2          # jumps
+    wx, wy = wx * torch.where(ex, 0.05, 1.0), wy * torch.where(ey, 0.05, 1.0)
     wy[-1] = 0
     # An upright wall: two of its points above each other are equally far away over the ground. Asked of points 3 and 9 degrees apart, not of
     # neighbours, because a front has balconies and ledges: forcing every pixel upright adds their errors up into a lean.
@@ -112,6 +169,12 @@ def whole(z: torch.Tensor, normal: torch.Tensor, cams: torch.Tensor, K: torch.Te
     near = on & ground & ((L0 - floor).abs() < 0.04) & (floor < math.log(15.0))
     want, hold = torch.where(near, floor, want), torch.where(near, 1e-2, hold)
 
+    # what stands on a thin foot stands upright: all of it as far away over the ground as its foot
+    foot, stand = uprights(torch.where(on, L0, torch.nan), gx, gy, lat, eye)
+    tree = torch.isfinite(foot)
+    want, hold = torch.where(tree, torch.log(torch.nan_to_num(foot, nan=1.0)) - c[:, None], want), torch.where(tree, 0.02, hold)
+    ties = [(k, t * ~(tree[:-k] | tree[k:]), flat) for k, t, flat in ties]
+
     pad = lambda f, k: torch.cat([f.new_zeros(k, w), f]) - torch.cat([f, f.new_zeros(k, w)])       # what a tie between rows y and y + k adds to each
 
     def A(x):
@@ -120,35 +183,38 @@ def whole(z: torch.Tensor, normal: torch.Tensor, cams: torch.Tensor, K: torch.Te
         for k, t, _ in ties:
             out += pad(t * (x[k:] - x[:-k]), k)
         return out
-    fx, fy = wx * gx, (wy * gy)[:-1]
-    b = hold * want - fx + torch.roll(fx, 1, 1) + pad(fy, 1)
-    D = hold + wx + torch.roll(wx, 1, 1)
     both_ends = lambda t, k: torch.cat([t.new_zeros(k, w), t]) + torch.cat([t, t.new_zeros(k, w)])
-    D = D + both_ends(wy[:-1], 1)
-    for k, t, flat in ties:
-        b += pad(t * flat, k)
-        D = D + both_ends(t, k)
-    x = want.clone()
-    r = b - A(x)
-    y = r / D
-    p, rz, first = y.clone(), (r * y).sum(dtype=torch.float64), None
-    for _ in range(iters):
-        q = A(p)
-        a = (rz / (p * q).sum(dtype=torch.float64)).float()
-        x += a * p
-        r -= a * q
+    x, fullx, fully = want.clone(), wx, wy
+    for turn in range(turns):
+        if turn:                                                            # views that disagree about a jump: let it be a clean break, not a ramp
+            wx = torch.where(ex, fullx / (1 + ((torch.roll(x, -1, 1) - x - gx) / 0.05) ** 2), fullx)
+            wy = torch.where(ey, fully / (1 + ((down(x) - x - gy) / 0.05) ** 2), fully)
+        fx, fy = wx * gx, (wy * gy)[:-1]
+        b = hold * want - fx + torch.roll(fx, 1, 1) + pad(fy, 1)
+        D = hold + wx + torch.roll(wx, 1, 1) + both_ends(wy[:-1], 1)
+        for k, t, flat in ties:
+            b += pad(t * flat, k)
+            D = D + both_ends(t, k)
+        r = b - A(x)
         y = r / D
-        new = (r * y).sum(dtype=torch.float64)
-        first = first or float(rz)
-        if float(new) < 1e-7 * first:
-            break
-        p, rz = y + (new / rz).float() * p, new
+        p, rz = y.clone(), (r * y).sum(dtype=torch.float64)
+        first = float(rz)
+        for _ in range(iters // turns):
+            q = A(p)
+            a = (rz / (p * q).sum(dtype=torch.float64)).float()
+            x += a * p
+            r -= a * q
+            y = r / D
+            new = (r * y).sum(dtype=torch.float64)
+            if float(new) < 1e-7 * first:
+                break
+            p, rz = y + (new / rz).float() * p, new
     before, after = lean(torch.where(on, L0, torch.nan), wall & on, lat), lean(torch.where(on, x, torch.nan), wall & on, lat)
     out = torch.where(sky, torch.inf, torch.where(on & seen, torch.exp(x), torch.nan))
     moved = (x - L0)[on].abs()
     moved = moved[:: max(1, moved.numel() // 500000)]
     return out, {"lean_was": before[0], "lean_was_p90": before[1], "lean": after[0], "lean_p90": after[1], "moved_p90": float(torch.quantile(moved, 0.9)) * 100,
-                 "left": (float(rz) / first) ** 0.5 if first else 0.0}
+                 "left": (float(rz) / first) ** 0.5 if first else 0.0, "uprights": len(stand), "stand": stand, "foot": foot}
 
 
 def as_view(dist: torch.Tensor, c2w: torch.Tensor, K: torch.Tensor, h: int, w: int, yaw0: float, tall: float = TALL) -> torch.Tensor:

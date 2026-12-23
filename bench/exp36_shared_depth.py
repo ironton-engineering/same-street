@@ -13,7 +13,7 @@ from neural.spot import PH, PW, Spots, surround
 pano, yaw0, way, SC, photo, out = sys.argv[1], float(sys.argv[2]), float(sys.argv[3]), open(sys.argv[4]).read().strip(), sys.argv[5], Path(sys.argv[6]); gaps = [int(g) for g in sys.argv[7:]] or [8, 4]
 out.mkdir(parents=True, exist_ok=True); H, W, p0 = 704, 1280, np.array([0., -20.])
 save = lambda x, n: Image.fromarray((x * 255 + .5).clamp(0, 255).byte().cpu().numpy()).save(out / n, quality=92)
-tell = lambda n, o: print(n, {k: round(v, 1) if isinstance(v, float) else v for k, v in o.items() if k not in ("plan", "pano", "torn", "dist")}, f"peak {torch.cuda.max_memory_allocated() / 2**30:.1f} GiB", flush=True)
+tell = lambda n, o: print(n, {k: round(v, 1) if isinstance(v, float) else v for k, v in o.items() if k not in ("plan", "pano", "torn", "dist", "firm")}, f"peak {torch.cuda.max_memory_allocated() / 2**30:.1f} GiB", flush=True)
 load = lambda p, s=None: torch.from_numpy(np.asarray(Image.open(p).convert("RGB") if s is None else Image.open(p).convert("RGB").resize(s, Image.LANCZOS)).copy()).cuda()
 with gpu_lock(), torch.no_grad():
     judge = None
@@ -27,7 +27,7 @@ with gpu_lock(), torch.no_grad():
     else:
         t = time.time(); o = S.put(first, (*p0, 1.65), yaw0, SC); tell(f"stored in {time.time() - t:.0f} s", o); mem.save(out / "mem_0")
     for x in (4, 8, 12):
-        a, k, _ = surround(mem, (*(p0 + d * x), 1.65), way); save(fill_holes(a, k), f"warp_{x:02d}.jpg")
+        a, k, _, g = surround(mem, (*(p0 + d * x), 1.65), way, floor=0., firm=.6); a = fill_holes(a, k); save(a, f"warp_{x:02d}.jpg"); save(torch.where(g[..., None], a * .5 + a.new_tensor([0., .5, 0.]), a), f"firm_{x:02d}.jpg")
     for gap in [g for g in gaps if g > 0]:
         mark = out / f"mem_{gap}m_steps.txt"; done = int(mark.read_text()) if mark.exists() else 0
         m = Memory.load(out / (f"mem_{gap}m" if done else "mem_0")); S.im = Imaginer(m, K, H, W, painter=P, lifter=L)

@@ -44,10 +44,11 @@ def _ramp(n: int, lap: int, open_ends: tuple[bool, bool], device) -> torch.Tenso
 
 @torch.no_grad()
 def redraw(painter, img: torch.Tensor, prompt: str, start: float = 0.7, seed: int = 0, steps: int = 4, win=(60, 90), lap: int = 20,
-           ring: bool = True, also: tuple = ()) -> torch.Tensor:
+           ring: bool = True, also: tuple = (), hold: torch.Tensor | None = None, free: int = 1) -> torch.Tensor:
     """img f32 0..1 H W 3, sides multiples of 16 -> the same picture drawn again. The model always sees `img`; `start` < 1 also
     begins from it. win, lap: window and overlap in tokens of 16 pixels. ring: left and right ends meet.
-    also: more pictures of the same size, shown window by window as "image 2" and so on."""
+    also: more pictures of the same size, shown window by window as "image 2" and so on.
+    hold: bool H W, parts that are right already: they stay as they are until the last `free` steps, which only blend them in."""
     pipe = painter.load()
     dit, vae = pipe.transformer, pipe.vae
     H, W = img.shape[0] // 16, img.shape[1] // 16
@@ -73,7 +74,9 @@ def redraw(painter, img: torch.Tensor, prompt: str, start: float = 0.7, seed: in
             tot[y:y + h, col] += wt[..., None]
     x0 = x0 / tot
     sig = _schedule(h * w, steps, start)
-    x = (1 - sig[0]) * x0 + sig[0] * torch.randn(x0.shape, generator=gen, device="cuda")
+    noise = torch.randn(x0.shape, generator=gen, device="cuda")
+    pin = None if hold is None else F.avg_pool2d(hold[None, None].float(), 16)[0, 0, ..., None] > 0.99
+    x = (1 - sig[0]) * x0 + sig[0] * noise
     for i in range(steps):
         v = torch.zeros_like(x)
         for y, col, wt, z, zid in wins:
@@ -82,6 +85,8 @@ def redraw(painter, img: torch.Tensor, prompt: str, start: float = 0.7, seed: in
                       guidance=None, encoder_hidden_states=emb, txt_ids=tid, img_ids=torch.cat([ids, zid], 1), return_dict=False)[0][:, :h * w]
             v[y:y + h, col] += out.float().view(h, w, -1) * wt
         x = x + (sig[i + 1] - sig[i]) * v / tot
+        if pin is not None and i < steps - free:
+            x = torch.where(pin, (1 - sig[i + 1]) * x0 + sig[i + 1] * noise, x)
     # decoded window by window as well, on the finished canvas
     rgb, tot = torch.zeros(H * 16, W * 16, 3, device="cuda"), torch.zeros(H * 16, W * 16, 1, device="cuda")
     big = lambda t: F.interpolate(t.permute(2, 0, 1)[None], scale_factor=16, mode="bilinear", align_corners=False)[0].permute(1, 2, 0)

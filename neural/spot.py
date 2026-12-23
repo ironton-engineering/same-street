@@ -22,8 +22,9 @@ TALL, PH, PW = 120.0, 960, 2880         # a plan: degrees from bottom to top, pi
 INSIDE = ("The camera stands inside one small closed room, with its own walls, floor and ceiling all the way round. ")
 ENTRANCE = ("Behind the camera is the front of the shop: a shut glass entrance door between large display windows, with daylight and the street outside. ")
 PRIVATE = ("There are no windows. Behind the camera is one plain shut wooden door. ")
-SHUT = ("The same photograph, with the narrow inner door closed: a shut painted wooden door with a handle fills the doorway, so the room behind it cannot be "
-        "seen. Everything else is exactly the same. ")
+SHUT = ("Close the narrow inner door in this photograph. The door is pushed shut into its frame: one flat painted wooden door panel with a small handle fills "
+        "the whole doorway from the floor to the top of the frame, facing the camera. The room behind it is hidden, no opening, no light through it. "
+        "Keep everything else in the photograph exactly the same. ")
 RUNS = ("The street passes straight through this spot: in one direction it runs away to a far vanishing point, and in the opposite direction it "
         "also runs away to a far vanishing point. ")
 MEND = ("This is a badly damaged 360 degree street view panorama. Buildings, trees and clouds in it are torn, stretched, doubled or cut into pieces. "
@@ -36,30 +37,39 @@ def ring(n: int, pitch: float = 0.0) -> list[tuple[float, float]]:
     return [(360 / n * k, pitch) for k in range(n)]
 
 
-def surround(mem, pos, yaw0: float, sure: float = 0.35, allow_sky=True, hide=None, zones=None, H: int = PH, W: int = PW, tall: float = TALL):
-    """What memory shows around `pos`, in a plan's layout: picture, where it can be trusted, and which of it is sky. Six square views, stitched."""
+def surround(mem, pos, yaw0: float, sure: float = 0.35, allow_sky=True, hide=None, zones=None, H: int = PH, W: int = PW, tall: float = TALL, floor: float | None = None, firm: float | None = None):
+    """What memory shows around `pos`, in a plan's layout: picture, where it can be trusted, and which of it is sky. Six square views, stitched.
+    floor: height of the ground here. The ground is flat, so it is shown however far it is stretched: its kerbs, lines and shadows are still in the right place.
+    firm: also return where solid things are shown at least this sharply, well away from any hole: what a new picture may not change."""
     from live.plan360 import sphere_dirs
     d, S = sphere_dirs(H, W, yaw0, tall, mem.device), int(W / 4 * 1.6) // 16 * 16
     K = np.array([[S / 2.2, 0, S / 2], [0, S / 2.2, S / 2], [0, 0, 1]], np.float32)       # a little over 90 degrees
     out, best = torch.zeros(H, W, 3, device=mem.device), torch.zeros(H, W, device=mem.device)
-    known, sky = (torch.zeros(H, W, dtype=torch.bool, device=mem.device) for _ in range(2))
+    known, sky, good = (torch.zeros(H, W, dtype=torch.bool, device=mem.device) for _ in range(3))
     for yaw, pitch in ((yaw0, 0), (yaw0 - 90, 0), (yaw0 + 90, 0), (yaw0 + 180, 0), (yaw0, 89.9), (yaw0, -89.9)):
         c2w = look_pose(pos, yaw, pitch)
         r = mem.render(c2w, K, S, S, None, limit=64, allow_sky=allow_sky, zones=zones)
-        ok, inf = r["known"] & (r["sharp"] > sure), torch.isinf(r["depth"])
+        ok, inf, C = r["known"] & (r["sharp"] > sure), torch.isinf(r["depth"]), mem._t(c2w)
+        P = C[:3, 3] + torch.where(torch.isfinite(r["depth"]), r["depth"], 1e4)[..., None] * (pixel_rays(mem._t(K), S, S) @ C[:3, :3].T)
+        if floor is not None:
+            ok |= r["known"] & ~inf & ((P[..., 2] - floor).abs() < 0.25)
         if hide is not None:
-            C = mem._t(c2w)
-            ok &= inf | ~hide(C[:3, 3] + torch.where(torch.isfinite(r["depth"]), r["depth"], 1e4)[..., None] * (pixel_rays(mem._t(K), S, S) @ C[:3, :3].T))
+            ok &= inf | ~hide(P)
         c = d @ mem._t(c2w)[:3, :3]
         z = c[..., 2]
         g = torch.stack([(c[..., 0] / z.clamp(min=1e-3) * K[0, 0] + K[0, 2]) / S, (c[..., 1] / z.clamp(min=1e-3) * K[1, 1] + K[1, 2]) / S], -1) * 2 - 1
-        x = torch.cat([r["rgb"] * ok[..., None], ok[..., None].float(), inf[..., None].float()], -1).permute(2, 0, 1)[None]
+        solid = ok & ~inf & (r["sharp"] > (firm or 1.0)) & (P[..., 2] > (floor or 0.0) + 0.3)
+        x = torch.cat([r["rgb"] * ok[..., None], ok[..., None].float(), inf[..., None].float(), solid[..., None].float()], -1).permute(2, 0, 1)[None]
         smp = torch.nn.functional.grid_sample(x, g[None], mode="bilinear", align_corners=False)[0]
         take = (z > best) & (g.abs().amax(-1) < 1)
         best = torch.where(take, z, best)
         known, sky = torch.where(take, smp[3] > 0.99, known), torch.where(take, smp[4] > 0.01, sky)
+        good = torch.where(take, smp[5] > 0.99, good)
         out = torch.where(take[..., None], (smp[:3] / smp[3:4].clamp(min=1e-3)).permute(1, 2, 0), out)
-    return out.clamp(0, 1), known, sky & known
+    if firm is None:
+        return out.clamp(0, 1), known, sky & known
+    good = ~_dilate(~_dilate(good, 3), 11)                  # small gaps closed, then a margin to everything that is not firm
+    return out.clamp(0, 1), known, sky & known, good & known
 
 
 class Spots:
@@ -125,7 +135,7 @@ class Spots:
         eye = float(im.eye if eye is None else eye)
         z, info = solve_depths(z, torch.stack(cams), K, eye, old)                 # every view on one scale
         dist, more = whole(z, normal, torch.stack(cams), K, head, eye, old)       # then one distance for every direction
-        info.update(more)
+        info.update({k: v for k, v in more.items() if k not in ("foot", "stand")})
         z = torch.stack([as_view(dist, c, K, im.h, im.w, head) for c in cams])
         xs = (torch.arange(im.w, device="cuda") - im.w / 2).abs().expand(im.h, im.w)
         ys = (torch.arange(im.h, device="cuda") - im.h / 2).abs()[:, None].expand(im.h, im.w)
@@ -188,12 +198,49 @@ class Spots:
             o.update(self.put(big, pos, head, scene, zone))
         return {**o, "seconds": time.time() - t0}
 
+    def flat(self, photo, box) -> float:
+        """How much of the picture inside `box` lies on one upright plane, 0..1: a shut door does, an open one doesn't."""
+        z = self.im.lifter(photo, self.im.fov_x)["depth"]
+        h, w = z.shape
+        x0, y0, x1, y1 = (int(v) for v in box)
+        p = (z[..., None] * pixel_rays(self.im.mem._t(self.im.K), h, w))[max(0, y0):y1, max(0, x0):x1].reshape(-1, 3)
+        p = p[torch.isfinite(p).all(-1)]
+        if len(p) < 500:
+            return 0.0
+        g = torch.Generator(p.device).manual_seed(0)
+        t = p[torch.randint(len(p), (500, 3), device=p.device, generator=g)]
+        n = torch.nn.functional.normalize(torch.linalg.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0], dim=-1), dim=-1)
+        q = p[torch.randint(len(p), (4000,), device=p.device, generator=g)]
+        off = (q @ n.T - (t[:, 0] * n).sum(-1)).abs() / q[:, 2:].clamp(min=0.5)
+        off[:, n[:, 1].abs() > 0.3] = 9.0                                              # upright planes only
+        return float((off < 0.02).float().mean(0).max())
+
     @torch.no_grad()
-    def shut(self, photo, seed: int = 0):
+    def shut(self, photo, seeds=range(6), enough: float = 0.85):
         """The photo of a room with its inner door closed. A closed door is the state every door starts in; what lies behind it is a place of its own."""
-        self.im.painter.encode([SHUT])
+        from world.affordances import GroundingDinoDetector
+        eye = GroundingDinoDetector(device="cuda", local_files_only=True)
+        found = [d for d in eye.detect(photo, queries=["doorway", "open door"], max_side=1280) if "door" in d["label"].lower()]
         x = photo[:photo.shape[0] // 16 * 16, :photo.shape[1] // 16 * 16].float() / 255
-        return (redraw(self.im.painter, x, SHUT, 1.0, seed, win=(60, 100), ring=False) * 255 + 0.5).byte()
+        if not found:
+            self.say("no inner door in the photo"); return photo
+        box = max(found, key=lambda d: d["score"])["box_xyxy"]
+        self.im.painter.encode([SHUT])
+        x0, y0, x1, y1 = (int(v) for v in box)
+        m = torch.zeros(x.shape[:2], dtype=torch.bool, device=x.device)
+        m[max(0, y0 - 12):y1 + 12, max(0, x0 - 24):x1 + 24] = True
+        best = None
+        for s in seeds:
+            # the first tries are shown the open door, the later ones a doorway with nothing in it; everything outside of it stays
+            shown = x if s % 2 == 0 else torch.where(m[..., None], fill_holes(x, ~m), x)
+            y = (redraw(self.im.painter, shown, SHUT, 1.0, s, win=(60, 100), ring=False, hold=~m) * 255 + 0.5).byte()
+            f = self.flat(y, box)
+            self.say(f"shut {s}: {100 * f:.0f}% of the doorway is one flat door (open: {100 * self.flat(photo, box):.0f}%)")
+            if best is None or f > best[0]:
+                best = (f, y)
+            if f >= enough:
+                break
+        return best[1]
 
     @torch.no_grad()
     def room(self, photo, pos, head, scene, private=False, seeds=range(3), most: float = 3.0, zone=None, state=None, inside=None, eye=None, store=True) -> dict:
@@ -235,18 +282,19 @@ class Spots:
 
     @torch.no_grad()
     def along(self, pos, head, scene, seeds=(0, 1, 2), zone=None, allow_sky=True, sure: float = 0.35, passes: int = 1, fine: bool = False,
-              enough: float = 80.0, hide=None, words: str = "", inside=None) -> dict:
+              enough: float = 80.0, hide=None, words: str = "", inside=None, firm: float = 0.6) -> dict:
         """The next spot, painted from what memory shows there. The first try that still shows the same buildings is kept, or the best of them.
         sure: memory stretched more than this isn't shown at all. hide(points H W 3) -> bool: remembered things that must not stand here,
-        such as a wall across a street that is known to be open. fine: enlarge the result, which takes most of the time."""
+        such as a wall across a street that is known to be open. fine: enlarge the result, which takes most of the time.
+        firm: whatever memory shows sharper than this, such as a shop front nearby, is held as it is and only blended in."""
         im, t0 = self.im, time.time()
-        img, known, sky = surround(im.mem, pos, head, sure, allow_sky, hide)
+        img, known, sky, good = surround(im.mem, pos, head, sure, allow_sky, hide, floor=pos[2] - im.eye, firm=firm)
         im.painter.encode([MEND + words + scene, TIDY + words + scene, ENLARGE])
         torn, best, tried = fill_holes(img, known), None, []
         for s in seeds:
             b = torn
             for i in range(passes):
-                b = redraw(im.painter, b, (TIDY if i else MEND) + words + scene, start=1.0, seed=s + 10 * i, win=(60, 180))
+                b = redraw(im.painter, b, (TIDY if i else MEND) + words + scene, start=1.0, seed=s + 10 * i, win=(60, 180), hold=good if firm < 1 else None)
             like, bad = self.same(torn, known, b, TALL, sky), self.broken(b)
             tried.append((round(like["same"]), round(like["worst"]), bad))
             score = 0.5 * like["same"] + 0.5 * like["worst"] - (0.0 if np.isnan(bad) else 3 * bad)
@@ -257,5 +305,5 @@ class Spots:
         _, b, like, bad = best
         pano = enlarge(im.painter, b, 2, 0.7, seeds[0]) if fine else b
         self.made.append((np.asarray(pos, float), float(head), pano))
-        return {"torn": torn, "plan": b, "pano": pano, "same": like["same"], "worst": like["worst"], "worst_at": like["at"], "broken": bad, "tried": tried,
+        return {"torn": torn, "firm": good, "plan": b, "pano": pano, "same": like["same"], "worst": like["worst"], "worst_at": like["at"], "broken": bad, "tried": tried,
                 **self.put(pano, pos, head, scene, zone, inside=inside), "seconds": time.time() - t0}

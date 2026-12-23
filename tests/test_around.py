@@ -37,7 +37,7 @@ class Around(unittest.TestCase):
             trunk = (pts[..., :2] - torch.tensor([1., 6.])).norm(dim=-1) < 0.21
             z.append(torch.where(trunk & (p > 0), t * 1.15, t))                                # the slanted view puts the crown a metre further off
         dist, info = whole(torch.stack(z), torch.stack(nrm), cams, K, HEAD, EYE, h=480, w=1440, iters=600)
-        print({k: round(v, 3) for k, v in info.items()})
+        print({k: round(v, 3) for k, v in info.items() if k != "foot" and k != "stand"}, info["stand"])
         self.assertGreater(info["lean_was"], 5); self.assertLess(info["lean"], 1.0)
         err = lambda c: torch.log(as_view(dist, c, K, h, w, HEAD) / scene(c)[0])
         c = cams[0]; e = err(c); t = scene(c)[0]; pts = c[:3, 3] + torch.where(torch.isfinite(t), t, 0.)[..., None] * (pixel_rays(K, h, w) @ c[:3, :3].T)
