@@ -265,6 +265,8 @@ class Recall:
     spare = False       # True: where the painted pictures show a new place whole, the walked ones aren't looked at
     home = 0.0          # metres round a painted place in which its painted pictures go over the walked ones on every visit. Each walked one has drifted a little
 
+    kept = None            # a dict, while somebody wants the painted pictures of a chunk's guides afterwards (live/detail.py): id(pose) -> `painted`
+
     def __init__(self, hint: Memory, lifter, K, eye: float = 1.65, every: float = 0.3, nearest: int = 3):
         self.hint, self.lifter, self.K = hint, lifter, hint._t(K)
         self.film = Film(hint.device, nearest)
@@ -485,6 +487,8 @@ class Recall:
         rgb, depth = a["rgb"], torch.where(a["depth"] > SKY / 2, torch.inf, a["depth"])
         if hold or (not (quick and film) and float(known.float().mean()) < 0.995):
             b = self.painted(c2w, h, w, state, allow_sky, zones, doors) if b is None else b
+            if hold and self.kept is not None:
+                self.kept[id(c2w)] = b
             # a hairline between two pieces of the same frame is filled from its sides, not from a hint
             wide = _dilate(_erode(~known, 2), 3) & ~known
             take = wide & b["known"]

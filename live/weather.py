@@ -83,6 +83,17 @@ class Air:
         green = torch.minimum((g - r) + 0.02, g - b) / (lum[0] + 0.05)      # beige balconies lose on red, blue shop signs on blue
         return ((green - 0.01) / 0.05).clamp(0, 1) * ((rough - 0.02) / 0.03).clamp(0, 1) * torch.isfinite(z) * ((high - 2.2) / 0.8).clamp(0, 1)
 
+    @torch.no_grad()
+    def swaying(self, rgb, depth, c2w, K):
+        """What `_sway` moves: 0..1 on a picture SMALL times smaller, None if there is nothing green about."""
+        c = torch.as_tensor(np.asarray(c2w.cpu() if torch.is_tensor(c2w) else c2w), dtype=torch.float32, device=rgb.device)
+        z = depth[SMALL // 2::SMALL, SMALL // 2::SMALL]
+        z = torch.where(torch.isfinite(z) & (z < 80), z, torch.inf)
+        ray = self._rays(K, *depth.shape)[SMALL // 2::SMALL, SMALL // 2::SMALL]
+        high = (c[:3, 3] + (ray * torch.where(torch.isfinite(z), z, 0.0)[..., None]) @ c[:3, :3].T)[..., 2] - (c[2, 3] - 1.65)
+        m = self._leafy(F.avg_pool2d(rgb.permute(2, 0, 1)[None], SMALL)[0], z, high)
+        return (_soft(m[None], 2)[0] * 2.5).clamp(0, 1) if float((m > 0.5).float().mean()) >= 1e-3 else None
+
     def _sway(self, rgb, depth, c, K, rays, t):
         h, w = depth.shape
         small = F.avg_pool2d(rgb.permute(2, 0, 1)[None], SMALL)[0]
