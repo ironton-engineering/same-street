@@ -1,6 +1,6 @@
 # Same Street: 12-hour sprint
 
-**Target: all 17 requirements by 12:00 noon EST, December 23, 2026. There is no extra time after noon. The sprint starts when the owner says go.** The work done before that is a head start. `GOAL.md` sets the target (17 requirements and the walk test). This file sets who does what, when, and what happens when something fails. If it disagrees with an older instruction in a thread or in `COORDINATION.md`, this file wins. `GOAL.md` wins over both.
+**Target: all 17 requirements by 12:00 noon EST, December 23, 2026. There is no extra time after noon. The sprint started at 23:35 on December 22, on the owner's word, 25 minutes before the plan.** The work done before that is a head start. `GOAL.md` sets the target (17 requirements and the walk test). This file sets who does what, when, and what happens when something fails. If it disagrees with an older instruction in a thread or in `COORDINATION.md`, this file wins. `GOAL.md` wins over both.
 
 ## 1. What we already have (checked December 22, 23:15)
 
