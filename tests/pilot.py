@@ -98,24 +98,41 @@ class Pilot:
 
     def free(self, x, y, seen):
         k = (round(x / .25), round(y / .25))
-        if k not in seen: nx, ny, hit = self.w.field().resolve_horizontal_collision(k[0] * .25, k[1] * .25, self.p.pos[2], radius=self.p.radius + .04, height=self.p.height); seen[k] = not hit and not any(self.gap(a, np.array(k) * .25) for a in self.doors())
+        if k not in seen: nx, ny, hit = self.w.field().resolve_horizontal_collision(k[0] * .25, k[1] * .25, float(self.p.pos[2]), radius=self.p.radius + .04, height=self.p.height); seen[k] = not hit and not any(self.gap(a, np.array(k) * .25) for a in self.doors())
         return seen[k]
 
-    def route(self, goal, most=6000):
+    def route(self, goal, most=40000):
         """Way to the goal around the walls the game knows so far (A* on a 25 cm grid). None if it is walled in."""
-        s, g, seen = tuple(np.round(self.xy() / .25).astype(int)), tuple(np.round(np.array(goal) / .25).astype(int)), {}
-        far = lambda a: math.hypot(a[0] - g[0], a[1] - g[1]); open_, cost, back = [(far(s), s)], {s: 0.}, {}
+        seen = {}; open_, cost, back, done = [], {}, {}, set()
+        def nearest(q, reach):                                  # we may stand right at a wall, and a goal may lie in a bush
+            c = np.round(np.array(q, float) / .25).astype(int); return next((k for k in sorted(((int(c[0] + i), int(c[1] + j)) for i in range(-reach, reach + 1) for j in range(-reach, reach + 1)), key=lambda k: math.hypot(k[0] - q[0] / .25, k[1] - q[1] / .25)) if self.free(k[0] * .25, k[1] * .25, seen)), None)
+        s, g = nearest(self.xy(), 4), nearest(goal, 8)
+        if s is None or g is None: return None
+        far = lambda a: math.hypot(a[0] - g[0], a[1] - g[1]); open_, cost = [(far(s), s)], {s: 0.}
         while open_ and len(cost) < most:
             _, a = heapq.heappop(open_)
-            if a == g or far(a) < 1.5 and not self.free(g[0] * .25, g[1] * .25, seen):
+            if a == g:
                 path = [a]
                 while a in back: a = back[a]; path.append(a)
-                return [np.array(q) * .25 for q in path[::-1]][1:]
+                return [np.array(q) * .25 for q in path[::-1]]
+            if a in done: continue
+            done.add(a)
             for dx in (-1, 0, 1):
                 for dy in (-1, 0, 1):
                     b = (a[0] + dx, a[1] + dy); c = cost[a] + math.hypot(dx, dy)
-                    if (dx or dy) and c < cost.get(b, 1e9) and self.free(b[0] * .25, b[1] * .25, seen) and (c := c + .5 * sum(not self.free((b[0] + i) * .25, (b[1] + j) * .25, seen) for i, j in ((1, 0), (-1, 0), (0, 1), (0, -1)))) < cost.get(b, 1e9): cost[b], back[b] = c, a; heapq.heappush(open_, (c + 1.2 * far(b), b))
+                    if (dx or dy) and c < cost.get(b, 1e9) and self.free(b[0] * .25, b[1] * .25, seen) and (c := c + .5 * sum(not self.free((b[0] + i) * .25, (b[1] + j) * .25, seen) for i, j in ((1, 0), (-1, 0), (0, 1), (0, -1)))) < cost.get(b, 1e9): cost[b], back[b] = c, a; heapq.heappush(open_, (c + 1.5 * far(b), b))
         return None
+
+    def think(self, goal):
+        """route(), beside the game: a long way takes seconds to find, and the player stands still meanwhile instead of the picture."""
+        box = []
+        def run():
+            try: box.append(self.route(goal))
+            except Exception as e: self.say("pilot_error", error=repr(e))
+        if self.patient: run(); return box[0] if box else None
+        th = threading.Thread(target=run, daemon=True); th.start(); th.join(.1)
+        while th.is_alive(): yield 0, 0., False; th.join(.02)
+        return box[0] if box else None
 
     def go(self, goal, name="", limit=None, exact=True, direct=False):
         """Walk to a point. True on arrival; False, with a line in the log, if the game will not let us."""
@@ -124,7 +141,7 @@ class Pilot:
             if time.time() - start > limit or plans > (4 if direct else 25): self.say("blocked", goal=goal.tolist(), name=name, short_by_m=round(float(d), 2)); return False
             if d < .7: aim = goal
             else:
-                if path is None or stuck > 1: path = [goal] if direct else self.route(goal) or [goal]; plans += 1; stuck = 0
+                if path is None or stuck > 1: path = [goal] if direct else (yield from self.think(goal)) or [goal]; plans += 1; stuck = 0
                 while len(path) > 1 and np.linalg.norm(path[0] - self.xy()) < (.6 if plans < 3 else .15): path.pop(0)       # stuck before: follow the way exactly instead of cutting corners
                 aim = path[0] if np.linalg.norm(path[0] - self.xy()) > .1 else goal
             v = aim - self.xy(); err = wrap(math.degrees(math.atan2(v[1], v[0])) - self.yaw()); near = np.linalg.norm(v)
@@ -222,6 +239,7 @@ class Pilot:
         yield from self.hold(1)
 
     # the block: a ring of eight places, the start and seven more. self.gaps holds k if there is no way from place k to the next one
+    patient = False                                             # the dry walk has no picture to keep going
     RING = ("start", "corner_sw", "west", "corner_nw", "north", "corner_ne", "east", "corner_se")
 
     def ring(self): return [np.array(q[:2], float) for q in self.w.router.street_graph.waypoints_around_block(tuple(self.places["start"]["pos"]))[:-1]]

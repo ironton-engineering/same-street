@@ -11,6 +11,7 @@ os.environ["CUDA_VISIBLE_DEVICES"] = ""
 ROOT = Path(__file__).resolve().parents[1]; sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import numpy as np
 from pilot import Pilot
+Pilot.patient = True
 from world import EmergentWorld
 
 
@@ -37,6 +38,7 @@ class Me:
 def game(out, plan, options):
     """Same command line, files and exit code as tests/pilot.py."""
     import cv2, pilot, shutil
+    pilot.Pilot.patient = True
     from neural.memory import look_pose
     g = dict(o.split("=", 1) for o in options); street, save, clock = Path(g["street"]), Path(g["save"]), [time.time()]; pilot.time = SimpleNamespace(time=lambda: clock[0]); pilot.no_network(); out.mkdir(parents=True, exist_ok=True)
     if (save / "emergent_state.json").exists() and g.get("new") != "1": w = EmergentWorld.load(save, device="cpu")
