@@ -214,7 +214,7 @@ class Recall:
         self.film = Film(hint.device, nearest)
         self.eye, self.every, self.refused = eye, every, 0
         self.doors, self._leaves = [], {}
-        self.sure = 0.45            # how sharply a painted picture must show something to be held to it
+        self.sure = 0.35            # how sharply a painted picture must show something to be held to it
         self.sky_hold = 0.0         # how firmly a new place keeps to the shared sky: 0 lets the model make up its own clouds
         self.fov = float(2 * torch.rad2deg(torch.atan(self.K[0, 2] / self.K[0, 0])))
 
@@ -390,6 +390,39 @@ class Recall:
         b = self.painted(c2w, h, w, state, allow_sky, zones, doors, limit=8)
         return {"rgb": fill_holes(b["rgb"], b["known"], b["depth"]).clamp(0, 1), "depth": b["depth"], "hold": self._held(b, self._sure(b))}
 
+    @torch.no_grad()
+    def between(self, c2w, near) -> dict:
+        """What `station` would show, moved over from pictures one or two frames away: near = [(pose, its station or guide)], closest first."""
+        c, out, done = self.hint._t(c2w), None, None
+        h, w = near[0][1]["depth"].shape
+        rays, K = pixel_rays(self.K, h, w) @ c[:3, :3].T, self.K
+        for pose, r in near:
+            s = self.hint._t(pose)
+            deep = torch.where(torch.isfinite(r["depth"]), r["depth"], torch.where(torch.isinf(r["depth"]), 1e4, 30.0))
+            z = torch.full((h, w), 1e4, device=c.device)
+            for k in range(4):                                          # where does this ray meet what that picture shows? Three rounds settle it
+                q = (c[:3, 3] + rays * z[..., None] - s[:3, 3]) @ s[:3, :3]
+                u, v = q[..., 0] / q[..., 2].clamp(min=1e-3) * K[0, 0] + K[0, 2], q[..., 1] / q[..., 2].clamp(min=1e-3) * K[1, 1] + K[1, 2]
+                there = deep[v.long().clamp(0, h - 1), u.long().clamp(0, w - 1)]
+                if k == 3:
+                    break
+                p = torch.stack([(u - K[0, 2]) / K[0, 0], (v - K[1, 2]) / K[1, 1], torch.ones_like(u)], -1) * there[..., None]
+                z = ((p @ s[:3, :3].T + s[:3, 3] - c[:3, 3]) @ c[:3, 2]).clamp(min=0.05)
+            ok = (u >= 0) & (u < w) & (v >= 0) & (v < h) & (q[..., 2] > 0.05) & ((there - q[..., 2]).abs() < 0.06 * there + 0.05)
+            g = torch.stack([u / w, v / h], -1)[None] * 2 - 1
+            f = torch.nn.functional.grid_sample(r["rgb"].permute(2, 0, 1)[None], g, mode="bicubic", padding_mode="border", align_corners=False)[0].permute(1, 2, 0).clamp(0, 1)
+            hold = torch.nn.functional.grid_sample(r["hold"][None, None], g, mode="bilinear", padding_mode="border", align_corners=False)[0, 0]
+            new = {"rgb": f, "depth": torch.where(there > 5e3, torch.inf, z), "hold": torch.where(ok, hold, 0.0)}
+            if out is None:
+                out, done = new, ok
+            else:
+                take = ok & ~done
+                out = {k: torch.where(take[..., None] if x.dim() == 3 else take, new[k], x) for k, x in out.items()}
+                done = done | ok
+            if float(done.float().mean()) > 0.999:
+                break
+        return out
+
     def wanted(self, c2w, state=None, zone=None) -> bool:
         d = self.film.distance(self.hint._t(c2w), state, None if zone is None else (zone,))
         return not len(d) or d.min() >= self.every
@@ -483,6 +516,7 @@ class Walker:
         self.hold, self.R, self.rec, self.scene, self.near, self.wait = hold, R, rec, scene, near, []
         self.last = None            # the last frames shown, when the encoder hasn't followed them
         self.true = True            # hold new places to the painted colours
+        self.quick = True           # pictures between two full ones are moved over instead of drawn
         self.air = None             # air(rgb, depth, pose) -> rgb: wind in the clouds and leaves of what the model starts from
 
     def known(self, poses, state=None, zones=None) -> float:
@@ -568,7 +602,12 @@ class Walker:
         if self.hold is not None and max(float((x["hold"] > 0.45).float().mean()) for x in g) > 0.02:
             every, need = list(poses) + ahead, range(0 if first or self.last is not None else 3, n + 3)
             full = dict(zip(at, zip(g, look)))
-            b = {k: full[k][0] if k in full else self.rec.station(every[k], **kw) for k in need}
+            b = {k: full[k][0] for k in full}
+            for k in sorted(need, key=lambda k: -k):                     # the last one is drawn in full, those between two are moved over
+                if k not in b:
+                    near = sorted((j for j in b if j in full or j == need[-1]), key=lambda j: abs(j - k))
+                    b[k] = self.rec.station(every[k], **kw) if k == need[-1] or not self.quick or abs(near[0] - k) > 3 or self._doorway(every[k], zones) \
+                        else self.rec.between(every[k], [(every[j], b[j]) for j in near[:2]])
             pic = {k: full[k][1] if k in full else paint(b[k], every[k], k) for k in need}
             stack = lambda ks: torch.stack([pic[k] for k in ks])
             if not first and self.last is not None:
@@ -579,7 +618,7 @@ class Walker:
             level = torch.where(t > 0.7, self.hold, torch.where(t > 0.4, 0.625, 1.0))
             if folk:
                 m = [torch.stack([folk[k] for k in ks if k in folk]).any(0) for ks in ([range(1), range(1, 5)] if first else [range(3, 4), range(4, 8)])]
-                level = torch.where(torch.nn.functional.avg_pool2d(torch.stack(m)[:, None].float(), 32)[:, 0] > 0.1, 1.0, level)
+                level = torch.where(torch.nn.functional.avg_pool2d(torch.stack([_dilate(x, 12) for x in m])[:, None].float(), 32)[:, 0] > 0.1, PEOPLE, level)
             z = R.step(z, R.control(look, 1), level)
             f, held = R.tae.decode(z), float((level < 1).float().mean())
             R.learn(z, f)
@@ -590,6 +629,11 @@ class Walker:
         R.anchor = None
         self._keep(list(zip(at, g)), f, poses, folk, state, zone, zones, allow_sky, over)
         return f, {"recalled": False, "far": far, "passes": len(NEW), "kept": 0, "held": held}
+
+    def _doorway(self, pose, zones) -> bool:
+        """Is a door moving, or is the player in one? Then no two frames show the same place."""
+        eye = self.rec.hint._t(pose)[:3, 3]
+        return any(d.turn or d.open and abs(d.depth(eye)) < 1.0 and d.before(eye, 0.5) for d in self.rec.doors)
 
     def _anchor(self, shown):
         """The painted pictures' broad colours, for the model to keep to in a new place. shown: [(guide, picture given, where people are)]"""

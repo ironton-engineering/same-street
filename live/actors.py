@@ -14,8 +14,8 @@ from neural.memory import pixel_rays
 
 SKIN = [(.86, .66, .53), (.55, .37, .26), (.74, .53, .40), (.36, .24, .18), (.92, .74, .62)]
 HAIR = [(.10, .07, .05), (.32, .20, .11), (.62, .47, .27), (.05, .05, .05), (.45, .44, .43)]
-TOPS = [(.92, .92, .90), (.15, .35, .62), (.90, .48, .40), (.20, .22, .25), (.55, .75, .62), (.93, .80, .42), (.65, .20, .25)]
-LEGS = [(.20, .26, .40), (.72, .66, .54), (.12, .12, .14), (.45, .52, .60), (.86, .84, .80)]
+TOPS = [(.76, .76, .74), (.15, .30, .52), (.72, .36, .30), (.20, .22, .25), (.30, .44, .38), (.74, .60, .30), (.55, .17, .21)]     # nothing pale: on a sunlit road it turns into a ghost
+LEGS = [(.20, .26, .40), (.52, .45, .34), (.12, .12, .14), (.30, .36, .45), (.42, .36, .28)]
 
 
 def _capsule(n=14, m=5):
@@ -119,14 +119,14 @@ def _car():
     return np.concatenate(V).astype(np.float32), np.concatenate(N).astype(np.float32), np.concatenate(C), np.concatenate(T).astype(np.int32)
 
 
-PAINT = [(.86, .87, .88), (.10, .11, .13), (.55, .57, .60), (.62, .12, .12), (.16, .27, .45), (.80, .74, .60)]
+PAINT = [(.70, .71, .72), (.10, .11, .13), (.55, .57, .60), (.62, .12, .12), (.16, .27, .45), (.80, .74, .60)]
 
 
 class Car:
     """Drives along a line, there and gone, and starts again. Waits for whoever stands in its way. Its place is a straight line in time
     within one chunk, so every frame of a chunk, and those looked at ahead of time, agree."""
 
-    LONG, CRUISE = 4.3, 5.5
+    LONG, CRUISE, ROOM = 4.3, 5.5, 9.0      # ROOM: metres it leaves in front of the player. Any closer and it is all there is to see
 
     def __init__(self, line, seed: int = 0, offset: float = 0.0):
         g = np.random.default_rng(seed)
@@ -135,8 +135,8 @@ class Car:
         self.length, self.s, self.v, self.t = float(np.linalg.norm(self.line[1] - self.line[0])), -offset, 0.0, 0.0
         self.paint = np.array(PAINT[g.integers(len(PAINT))])
 
-    def tend(self, t: float, others):
-        """Start of a chunk at time t. others: places on the ground to keep clear of."""
+    def tend(self, t: float, others, player=None):
+        """Start of a chunk at time t. others: places on the ground to keep clear of. player: keeps further from this one, and backs away."""
         self.s, self.t = self.s + self.v * (t - self.t), t
         if self.s > self.length:
             self.s = -6.0
@@ -146,6 +146,14 @@ class Car:
             along, beside = float(d @ self.u) - self.s, abs(float(d[0] * self.u[1] - d[1] * self.u[0]))
             if beside < 1.7 and along > 0:
                 gap = min(gap, along - self.LONG / 2 - 2.0)
+        if player is not None:
+            d = np.asarray(player[:2]) - self.line[0]
+            along, beside = float(d @ self.u) - self.s, abs(float(d[0] * self.u[1] - d[1] * self.u[0]))
+            if beside < 3.0 and along > -self.LONG:
+                gap = min(gap, along - self.LONG / 2 - self.ROOM)
+                if gap < -1.0:
+                    self.v = max(-2.2, self.v - .8) if self.s > 0.5 else 0.0
+                    return
         want = np.clip(np.sqrt(max(0.0, 2 * 2.5 * gap)), 0, self.CRUISE)
         self.v = float(np.clip(want, self.v - 3.0 if gap > 1 else 0.0, self.v + .8))
 
@@ -259,4 +267,4 @@ class Street(Actors):
             busy = [c for c in self.cars if c.place(t) and np.hypot(*(c.place(t)[0] - eye)) < 45]
             self.cars = busy if busy or lane is None else [Car(lane[::(-1) ** k], self.seed + self.n + k, 6.0 + 25.0 * k) for k in range(self.many)]
         for c in self.cars:
-            c.tend(t, [eye, *(w.spot(t) for w in self.w), *(o.place(t)[0] for o in self.cars if o is not c and o.place(t))])
+            c.tend(t, [*(w.spot(t) for w in self.w), *(o.place(t)[0] for o in self.cars if o is not c and o.place(t))], eye)
