@@ -1,4 +1,6 @@
-"""Draws the soft paintings of a street folder sharp, on the processor, without moving anything: distances and cameras stay as they are.
+"""NOT USED: the owner compared the pictures on 2026-12-23 and prefers the original paintings; the added detail is invented.
+
+Draws the soft paintings of a street folder sharp, on the processor, without moving anything: distances and cameras stay as they are.
 
 python sim/sharpen.py <street folder> <new folder> [threads] [places to do first, comma separated]
 Real-ESRGAN general x4v3 (BSD-3-Clause, github.com/xinntao/Real-ESRGAN), in neural/weights/sharpen/. The picture is shrunk to the size its detail
