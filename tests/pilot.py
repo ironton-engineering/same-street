@@ -26,6 +26,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 STEP = 8 / 24 * 1.4                 # metres walked in one chunk of 8 frames with the key held down
+ROOMS = ("hardware_shop", "restroom", "cafe", "laundry")      # the shop, the room behind it, and two more: the order in which every district lists them
 wrap = lambda d: (d + 180) % 360 - 180
 
 
@@ -66,7 +67,8 @@ class Pilot:
 
     def __init__(self, me, out, plan, mouse, known=None):
         self.me, self.w, self.p, self.out, self.mouse = me, me.w, me.p, out, mouse; self.log = (out / "events.jsonl").open("w"); self.made = 0; self.hands = (0, 0, 0, 0)
-        self.places = dict(known or {}); self.slug = {a.zone_id: a.slug for a in self.w.router.anchors}; self.zone = {a.slug: a.zone_id for a in self.w.router.anchors}; self.at = {a.slug: a.center_xyz for a in self.w.router.anchors}
+        self.places = dict(known or {}); rooms = iter(ROOMS)
+        self.slug = {a.zone_id: next(rooms, a.slug) if a.kind == "interior" else a.slug for a in self.w.router.anchors}; self.zone = {n: z for z, n in self.slug.items()}        # the same names in every district
         self.left, self.plan, self.done, self.t0 = {}, self._run(plan), False, time.time()
 
     # what the player knows
@@ -199,6 +201,20 @@ class Pilot:
         for k, v in self.left.items(): self.say("door_state", key=k, left=v, now=self.w.state.get(k), visit=visit)
         yield from self.hold(1)
 
+    def away(self, visit, minutes):
+        """To the streets from which the start cannot be seen, up and down there until the time is over, and home round the other side."""
+        home, start = np.array(self.places["start"]["pos"]), time.time(); names = ["corner_sw", "west", "corner_nw", "north", "corner_ne", "east", "corner_se"]; pts = [np.array(q[:2], float) for q in self.w.router.street_graph.waypoints_around_block(tuple(home))[1:-1]]
+        far = [k for k, q in enumerate(pts) if min(abs(q - home)) > 5] or [int(np.argmax([np.linalg.norm(q - home) for q in pts]))]; there, closest = 0, 1e9       # not along the same street as the start
+        for k in range(far[0]): yield from self.go(pts[k], names[k], exact=False)
+        turn = far + far[-2:0:-1]; k, i = 0, far[0]
+        while time.time() - start < 60 * minutes:
+            i = turn[k % len(turn)]; ok = yield from self.go(pts[i], names[i], exact=False); there += ok; k += 1
+            if ok and names[i] in self.places and k > len(turn): yield from self.back_to(names[i], visit)
+            if there: closest = min(closest, float(np.linalg.norm(self.xy() - home)))
+            yield from self.hold(1 if ok else 24)
+        self.say("away_over", minutes=round((time.time() - start) / 60, 2), wanted=minutes, closest_m=round(closest, 1) if there else None, places_reached=int(there))
+        for q, n in zip(pts[i + 1:], names[i + 1:]): yield from self.go(q, n, exact=False)
+
     def around(self, visit, rooms=(), first=False):
         """Once round the block and back from the other side. A corner we cannot reach is logged, not skipped quietly."""
         pts = self.w.router.street_graph.waypoints_around_block(tuple(self.places["start"]["pos"])); names = ["start", "corner_sw", "west", "corner_nw", "north", "corner_ne", "east", "corner_se", "start"]; reached = 0
@@ -213,27 +229,30 @@ class Pilot:
     def _run(self, plan):
         yield from self.hold(2)
         for leg in plan.split(","):
-            name, *arg = leg.split(":"); visit = arg[0] if arg else "first"; self.say("leg", leg=leg)
-            if name == "start": yield from (self.back_to("start", visit) if "start" in self.places else self.look_round("start", visit))
-            elif name == "push": yield from self.push("start")
-            elif name == "shop": yield from self.visit("hardware_shop", visit, inner="restroom", push=visit == "first")
-            elif name in ("block", "block_rooms"): yield from self.around(visit, (("cafe", "west"), ("laundry", "north")) if name == "block_rooms" else (), first=visit == "first")
-            elif name == "straight": yield from self.go(self.xy() + float(arg[1]) * np.array([math.cos(self.p.yaw), math.sin(self.p.yaw)]), "straight")
-            elif name == "doors": yield from self.doors_as_left(visit)
-            elif name == "until":                                   # keep going until this minute of play
-                while time.time() - self.t0 < 60 * float(arg[0]): yield from self.around("on")
-            elif name == "away":                                    # keep walking the block, out of sight of the start, until this many minutes have passed
-                until, laps = time.time() + 60 * float(arg[1]), 0
-                while time.time() < until: ok = yield from self.around(f"away{laps}"); laps += 1; yield from (self.hold(1) if ok else self.hold(24))
-                self.say("away_over", minutes=float(arg[1]), laps=laps)
-            else: raise ValueError(f"unknown leg {leg}")
+            self.say("leg", leg=leg)
+            try: yield from self._leg(leg)
+            except (KeyError, IndexError, ValueError, TypeError, AttributeError) as e: self.say("pilot_error", leg=leg, error=repr(e))        # our own mistake: note it and go on with the next leg
             (self.out / "places.json").write_text(json.dumps(dict(places=self.places, left=self.left), indent=1))
         self.say("finished"); self.done = True
+
+    def _leg(self, leg):
+        name, *arg = leg.split(":"); visit = arg[0] if arg else "first"
+        if name == "start": yield from (self.back_to("start", visit) if "start" in self.places else self.look_round("start", visit))
+        elif name == "push": yield from self.push("start")
+        elif name == "shop": yield from self.visit("hardware_shop", visit, inner="restroom", push=visit == "first")
+        elif name in ("block", "block_rooms"): yield from self.around(visit, (("cafe", "west"), ("laundry", "north")) if name == "block_rooms" else (), first=visit == "first")
+        elif name == "straight": yield from self.go(self.xy() + float(arg[1]) * np.array([math.cos(self.p.yaw), math.sin(self.p.yaw)]), "straight")
+        elif name == "doors": yield from self.doors_as_left(visit)
+        elif name == "until":                                   # keep going until this minute of play
+            while time.time() - self.t0 < 60 * float(arg[0]): yield from self.around("on"); yield from self.hold(1)
+        elif name == "away": yield from self.away(f"away{arg[1]}", float(arg[1]))
+        else: raise ValueError(f"unknown leg {leg}")
 
     def ahead(self, original, frames, extra):
         """Called by the game when it wants the next chunk."""
         try: f, left, use = next(self.plan)
         except StopIteration: f, left, use = 0, 0., False
+        if not self.done and (self.out / "stop").exists(): self.say("stopped"); self.done = True         # out of time: quit as a player would, so that the world is saved
         self.hands = (float(f), 0, 0, 0); self.me.press(self.hands)
         with self.me.lock: self.me.mouse = [-left / self.mouse, 0.]; self.me.use = bool(use)
         self.made += frames; return original(frames, extra)
