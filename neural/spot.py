@@ -438,7 +438,7 @@ class Spots:
         return best[1]
 
     @torch.no_grad()
-    def room(self, photo, pos, head, scene, private=False, seeds=range(3), most: float = 3.0, zone=None, state=None, inside=None, eye=None, store=True) -> dict:
+    def room(self, photo, pos, head, scene, private=False, seeds=range(3), most: float = 3.0, zone=None, state=None, inside=None, eye=None, store=True, fine=True) -> dict:
         """A closed room round `pos`, seen as in `photo` when facing `head`; no photo = from words alone. private: a windowless back room.
         The first try without a hole in its walls is kept."""
         from live.plan360 import PLAIN, paint_round, seen_from
@@ -474,8 +474,8 @@ class Spots:
             self.say(f"front door painted into the wall behind, {wide:.1f} m away: {'seen' if self.has_door_behind(b, pos, head) else 'NOT seen'}")
         if lend is not None and moved:
             lend = tuple(torch.roll(t, -2 * round(moved / TALL * PH), 0) for t in lend)
-        big = enlarge(im.painter, b, 2, 0.7, s, lend=lend)
-        o = {"plan": b, "pano": big, "seed": s, "broken": bad, "walls": [round(float(v), 1) for v in see]}
+        big = enlarge(im.painter, b, 2, 0.7, s, lend=lend) if fine else b
+        o = {"plan": b, "pano": big, "lend": lend, "seed": s, "broken": bad, "walls": [round(float(v), 1) for v in see]}
         if store:
             o.update(self.put(big, pos, head, scene, zone, state, inside, sky=False, eye=eye))
         return {**o, "seconds": time.time() - t0}

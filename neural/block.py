@@ -27,6 +27,7 @@ import numpy as np
 import torch
 
 from .memory import Memory, fill_holes, look_pose, pixel_rays
+from .pano import ENLARGE, enlarge
 from .spot import GLASS, Spots, surround
 
 EYE = 1.65
@@ -48,6 +49,7 @@ class Block:
         from world.compiler import parse_district_ir_from_prose
         from world.context_router import ContextRouter
         self.seed = 0                                                       # the first of the tries for a fresh street
+        self.kept = None                                                    # what was saved last
         self.loose = []                                                     # places to paint again without holding on to what memory shows there
         self.spec, self.out, self.S, self.say = Path(spec), Path(out), spots, say
         self.router, self.ir = ContextRouter.from_spec(self.spec), parse_district_ir_from_prose(self.spec)
@@ -72,7 +74,8 @@ class Block:
         (self.out / "panos").mkdir(parents=True, exist_ok=True)
 
     # ------------------------------------------------------------------ text
-    def text(self, zone: int, corner: bool = False) -> str:
+    def text(self, zone: int, corner: bool = False, shop: bool = False) -> str:
+        """shop: one stands before the entrance of this street's shop."""
         a, m = self.zones[zone], self.zones[zone].visual_meta
         if zone in self.refs and not corner:                                # a picture says most of it. Told more, the painter puts the picture's street on a cellar
             under = re.sub(r"^Standing (in the middle of|on) (an? )?", "", m["underfoot"]).rstrip(".")
@@ -83,13 +86,21 @@ class Block:
             half = ("left", "right") if m.get("on_boundary_edge") == "west" else ("right", "left")
             beside = (f"The whole {half[0]} half of the panorama is open to {edge}: no buildings there on this side of it. In the {half[1]} half of the panorama stand {m['buildings']}. "
                       if edge else f"Along its pavements stand {m['buildings']}. ")
+            front = next((b.facade_caption for b in self.ir.enterable_buildings if b.street_index == self.streets.index(a)), "") if shop else ""
+            if front:
+                beside += f"Straight ahead, close by, stands a shop with a shut entrance door: {self.front_of(front)}. "
             return (f"{under}. {beside}"
                     f"{self.router.outdoor_lighting} The street is quiet and empty.")
         t = self.router.route(room_id=None, pos_xyz=a.center_xyz, yaw=0.0, action_intent="")["prompt_station"]
-        shop = next((b.facade_caption for b in self.ir.enterable_buildings if a.kind == "street" and b.street_index == self.streets.index(a) and zone not in self.refs), "")
-        if shop:                                                            # a street without a picture still has to show its shop
-            t = t.replace("Surrounded", "One building is a shop with a shut entrance door: " + re.split(r"\bIn(?:side)?\b[:.]", shop)[0].split(". ", 1)[-1].strip().rstrip(".").removesuffix(" In").rstrip(".") + ". Surrounded", 1)
+        front = next((b.facade_caption for b in self.ir.enterable_buildings if a.kind == "street" and b.street_index == self.streets.index(a) and zone not in self.refs), "")
+        if front:                                                           # a street without a picture still has to show its shop
+            t = t.replace("Surrounded", "One building is a shop with a shut entrance door: " + self.front_of(front) + ". Surrounded", 1)
         return (CROSS if corner else "") + t
+
+    @staticmethod
+    def front_of(caption: str) -> str:
+        """What a shop looks like from the street, without its inside."""
+        return re.split(r"\bIn(?:side)?\b[:.]", caption)[0].split(". ", 1)[-1].strip().rstrip(".").removesuffix(" In").rstrip(".")
 
     # ------------------------------------------------------------------ streets
     def in_a_street(self, pts, least: float = 0.35, most: float = 12.0):
@@ -295,7 +306,7 @@ class Block:
             o = self.S.along((*q, EYE), along, self.text(zone), zone=zone, hide=self.in_a_street)
             self.note({**o, "pos": (*q, EYE), "head": along}, zone, f"street{i + 1}_way")
         close = lambda b: self.S.repaint(b, GLASS, door["half_width"] + 0.3, 2.4, 4.5)
-        o = self.S.along((*p, EYE), look, self.text(zone), seeds=range(self.seed, self.seed + 3), zone=zone, hide=self.in_a_street, fine=True, fix=close)
+        o = self.S.along((*p, EYE), look, self.text(zone, shop=True), seeds=range(self.seed, self.seed + 2), zone=zone, hide=self.in_a_street, fine=True, fix=close)
         self.note({**o, "pos": (*p, EYE), "head": look}, zone, f"street{i + 1}_door")
         near = lambda c_, n_: math.dist(c_, c) < 2.5 and float(n_ @ n) > 0.7
         d = self.find_door(self.S.around(o["pano"], o["dist"], (*p, EYE), look, o["spot"]), ["glass entrance door", "shop door"], near)
@@ -310,7 +321,7 @@ class Block:
         S, private = self.S, room.visual_meta.get("is_nested") == "1"
         c, out = np.array(door["center"][:2]), np.array(door["normal"])
         into = math.degrees(math.atan2(-out[1], -out[0]))
-        o = S.room(photo, (0.0, 0.0, EYE), 0.0, room.prompt, private=private, zone=room.zone_id, store=False)
+        o = S.room(photo, (0.0, 0.0, EYE), 0.0, room.prompt, private=private, zone=room.zone_id, store=False, fine=False)
         # measured on its own first, in a memory of its own, standing at the origin and looking along +x
         mem, any_size = S.im.mem, ((0.5, 4.5), (1.5, 4.6))
         S.im.mem = Memory()
@@ -327,6 +338,9 @@ class Block:
             o.update(S.along((0.0, 0.0, EYE), 0.0, room.prompt, zone=room.zone_id, allow_sky=False, fine=True, room=True))
             dist = o["dist"]
             views = S.around(o["pano"], dist, (0.0, 0.0, EYE), 0.0)
+        else:
+            S.im.painter.encode([ENLARGE])
+            o["pano"] = enlarge(S.im.painter, o["plan"], 2, 0.7, o["seed"], lend=o["lend"])
         # a shop is entered from behind the photographer, so that one sees what the photo shows. Else any door more than 60 degrees from where the picture looks
         own, asks = None, (["wooden door", "door"],) if private else (["glass entrance door"], ["door", "shop door"])
         for most in (0.5,) if private else (-0.75, 0.5):
@@ -392,7 +406,7 @@ class Block:
             if door is None:
                 self.say(f"{room.slug}: NO DOOR FOUND on street {i + 1}"); continue
             self.say(f"{room.slug}: entrance {({k: door[k] for k in ('center', 'normal', 'half_width', 'height', 'label', 'votes', 'far')})}")
-            self.near(door["center"][:2])
+            self.near(door["center"][:2], 16.0)                             # a room needs the card more than the far end of the street does
             if door["far"] > 7:
                 door = self.step_up(room, door)
             self.enter(room, door, self.streets[i].zone_id, inner.get(str(i)), photo_of)
@@ -464,13 +478,16 @@ class Block:
     def save(self) -> None:
         here = self.S.im.mem.frames
         self.S.im.mem.frames = sorted(here + self.far, key=lambda f: f.spot)
+        now = ({id(f) for f in self.S.im.mem.frames}, json.dumps([self.placed, self.doors]))
+        if now == self.kept:                                                # nothing new since the last time
+            self.S.im.mem.frames = here; return
         self.pave()
         self.out.mkdir(parents=True, exist_ok=True)
         (self.out / "scene.txt").write_text(self.text(self.streets[0].zone_id))
         (self.out / "spots.json").write_text(json.dumps(self.placed, indent=1))
         (self.out / "doors.json").write_text(json.dumps(self.doors, indent=1))
         self.S.im.mem.save(self.out / "mem")
-        self.S.im.mem.frames = here
+        self.S.im.mem.frames, self.kept = here, now
 
     @torch.no_grad()
     def walk(self, places, name: str, zones=None, sky=True, h: int = 704, w: int = 1280) -> None:
@@ -538,8 +555,8 @@ def main(spec, out, what="all", seed=0, drop=""):
             if (a.zone_id, f"street{i + 1}") not in have:
                 B.fresh(i, photo_of(a.zone_id)); B.save()
         use(first)
-        if what in ("rooms", "all"):
-            B.rooms(photo_of, None if what == "all" else [r.zone_id for r in B.router.anchors if r.kind == "interior" and r.visual_meta["street_index"] == "0" and r.visual_meta.get("is_nested") != "1"])
+        if what in ("rooms", "insides", "all"):                             # rooms: the first shop's. insides: every shop's, and no street is touched
+            B.rooms(photo_of, None if what != "rooms" else [r.zone_id for r in B.router.anchors if r.kind == "interior" and r.visual_meta["street_index"] == "0" and r.visual_meta.get("is_nested") != "1"])
         use(first)
         if what == "street":                                                # 16 m each way from the first spot, along the first street
             x0 = B.placed[0]["pos"][0]

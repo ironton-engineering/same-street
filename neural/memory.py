@@ -380,12 +380,12 @@ class Memory:
         from atomic_save import memory_file, staged_save
 
         with staged_save(path, allowed=memory_file) as out:
-            # Only the caller touches CUDA. Bound host copies to four frames
+            # Only the caller touches CUDA. Bound host copies to twelve frames
             # and propagate all compression failures before publishing.
             pending = deque()
-            with ThreadPoolExecutor(max_workers=4, thread_name_prefix="save") as pool:
+            with ThreadPoolExecutor(max_workers=12, thread_name_prefix="save") as pool:
                 for k, f in enumerate(self.frames):
-                    if len(pending) == 4:
+                    if len(pending) == 12:
                         pending.popleft().result()
                     pending.append(pool.submit(
                         np.savez_compressed, out / f"kf_{k:05d}.npz",
