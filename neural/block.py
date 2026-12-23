@@ -1,6 +1,6 @@
 """A walkable block, made from a district's text and pictures. No district has code of its own.
 
-  neural/.venv/bin/python -m neural.block <spec folder> <out folder> [rooms|street|all]
+  neural/.venv/bin/python -m neural.block <spec folder> <out folder> [rooms|street|block|all|again]
 
 Every street starts from one fresh spot, from its own reference picture if there is one. The streets grow from there in steps of 7 to 8 m, and
 the places that lie furthest from anything fresh are painted last, so they are seen from two sides. Rooms stand behind the doors found
@@ -150,8 +150,9 @@ class Block:
 
     def grow(self, only=None, steps: int = 9) -> None:
         """Paint what is left, always next to something fresh: nearest first, and what lies between two of them last."""
-        have = lambda p: any(math.dist(p, s["pos"][:2]) < 3.0 for s in self.placed)
-        depth = {tuple(s["pos"][:2]): 0 for s in self.placed}
+        ways = {a.zone_id for a in self.streets}
+        have = lambda p: any(math.dist(p, s["pos"][:2]) < 3.0 for s in self.placed if s["zone"] in ways)
+        depth = {tuple(s["pos"][:2]): 0 for s in self.placed if s["zone"] in ways}
         left = [s for s in self.stops() if not have(s[1]) and (only is None or only(s))]
         while left and steps:
             def key(s):
@@ -349,6 +350,20 @@ class Block:
             self.enter(room, door, self.streets[i].zone_id, inner.get(str(i)), photo_of)
         self.save()
 
+    def again(self) -> None:
+        """Measure every street picture again and keep the pictures: for when the measuring got better."""
+        from PIL import Image
+        mem, streets = self.S.im.mem, [s for s in self.placed if any(a.zone_id == s["zone"] for a in self.streets)]
+        mem.frames = [f for f in mem.frames if f.spot not in {s["spot"] for s in streets}]
+        for s in streets:
+            pic = np.asarray(Image.open(self.out / f"panos/{s['spot']:02d}_{s['name']}.jpg").convert("RGB")).copy()
+            new = self.S.put(torch.from_numpy(pic).cuda().float() / 255, s["pos"], s["head"], self.text(s["zone"]), s["zone"])
+            for f in mem.frames:
+                f.spot = s["spot"] if f.spot == new["spot"] else f.spot
+            self.say(f"{s['name']} {s['spot']} measured again: {({k: v for k, v in new.items() if k in ('sheets', 'joined', 'dropped', 'views_p90', 'memory_p90')})}")
+        mem.frames.sort(key=lambda f: f.spot)
+        self.save()
+
     # ------------------------------------------------------------------ result
     def save(self) -> None:
         self.out.mkdir(parents=True, exist_ok=True)
@@ -403,8 +418,10 @@ def main(spec, out, what="all"):
             loaded = Memory.load(done); mem.frames, mem._probe, mem.sky, mem.edits = loaded.frames, loaded._probe, loaded.sky, loaded.edits
             B.placed, B.doors = (json.loads((Path(out) / n).read_text()) for n in ("spots.json", "doors.json"))
             say(f"{len(B.placed)} spots and {len(B.doors)} doors already there")
+        if what == "again":
+            use(first); B.again(); return
         have = {(s["zone"], s["name"]) for s in B.placed}
-        for i, a in enumerate(B.streets if what == "all" else B.streets[:1]):
+        for i, a in enumerate(B.streets if what in ("all", "block") else B.streets[:1]):
             if (a.zone_id, f"street{i + 1}") not in have:
                 B.fresh(i, photo_of(a.zone_id)); B.save()
         use(first)
@@ -414,7 +431,7 @@ def main(spec, out, what="all"):
         if what == "street":                                                # 16 m each way from the first spot, along the first street
             x0 = B.placed[0]["pos"][0]
             B.grow(lambda s: s[0] == 0 and 0 < abs(s[1][0] - x0) < 17)
-        if what == "all":
+        if what in ("all", "block"):                                        # block: the streets only
             B.grow()
         B.save()
         say(f"done: {len(B.placed)} spots, {len(B.doors)} doors, peak {torch.cuda.max_memory_allocated() / 2**30:.1f} GiB")

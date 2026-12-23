@@ -12,7 +12,7 @@ import time
 import numpy as np
 import torch
 
-from .around import as_view, whole
+from .around import hanging, as_view, whole
 from .imagine import Imaginer, _dilate, _erode
 from .lift import align_depth
 from .memory import FEATHER, fill_holes, fill_round, look_pose, pixel_rays
@@ -88,6 +88,25 @@ def surround(mem, pos, yaw0: float, sure: float = 0.35, allow_sky=True, hide=Non
         return out.clamp(0, 1), known, sky & known
     good = ~_dilate(~_dilate(good, 3), 11)                  # small gaps closed, then a margin to everything that is not firm
     return out.clamp(0, 1), known, sky & known, good & known
+
+
+def loose_pieces(solid: torch.Tensor, above: float = 6.0) -> torch.Tensor:
+    """Things that hang in the air: solid patches of a panorama that touch nothing lower than `above` degrees over the horizon. A crown whose trunk memory
+    doesn't show, for example; shown to the painter it would be painted as it is."""
+    import numpy as np
+    from scipy.ndimage import label
+    m = solid[::4, ::4].cpu().numpy()
+    n = m.shape[1]
+    lab, k = label(np.concatenate([m, m[:, :n // 2]], 1), np.ones((3, 3)))        # a ring: once and a half round, so nothing is cut at the ends
+    lat = (0.5 - (np.arange(m.shape[0]) + 0.5) / m.shape[0]) * TALL
+    low = np.full(k + 1, 99.0)
+    np.minimum.at(low, lab.ravel(), np.repeat(lat, lab.shape[1]))
+    low[0] = -99.0
+    gone = low[lab] > above
+    both = gone[:, :n].copy()
+    both[:, :n // 2] &= gone[:, n:]
+    g = torch.from_numpy(both).to(solid.device).repeat_interleave(4, 0).repeat_interleave(4, 1)
+    return _dilate(g, 6)
 
 
 class Spots:
@@ -247,6 +266,9 @@ class Spots:
         z, info = solve_depths(z, torch.stack(cams), K, eye, old, room=not sky)                 # every view on one scale
         dist, more = whole(z, normal, torch.stack(cams), K, head, eye, old, extra=self.wide(pano, pos, head) if sky else (), outside=sky)       # then one distance for every direction
         info.update({k: v for k, v in more.items() if k not in ("foot", "stand")})
+        if sky:
+            dist, more = hanging(dist, pano, torch.isfinite(more["foot"]))
+            info.update(more)
         z = torch.stack([as_view(dist, c, K, im.h, im.w, head) for c in cams])
         xs = (torch.arange(im.w, device="cuda") - im.w / 2).abs().expand(im.h, im.w)
         ys = (torch.arange(im.h, device="cuda") - im.h / 2).abs()[:, None].expand(im.h, im.w)
@@ -460,6 +482,9 @@ class Spots:
         mend, tidy = (indoor(p) + words + scene if room else p + words + scene for p in ((TIDY, TIDY) if room else (MEND, TIDY)))
         img, known, sky, good = surround(im.mem, pos, head, sure, allow_sky, hide, floor=pos[2] - im.eye, firm=firm)
         im.painter.encode([mend, tidy, ENLARGE])
+        if allow_sky and not room:
+            known = known & ~loose_pieces(known & ~sky)
+            good = good & known
         torn, best, tried = fill_round(img, known), None, []
         for s in seeds:
             b = torn

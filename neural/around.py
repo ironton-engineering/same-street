@@ -158,9 +158,12 @@ def uprights(L: torch.Tensor, gx: torch.Tensor, gy: torch.Tensor, lat: torch.Ten
             if t[:, :2].sum() + t[:, -2:].sum() < 6:                        # it ends before the edge of this window: not the wall behind it
                 body = t
                 break
-        else:                                                               # at least the stem, all the way up
+        else:                                                               # at least the stem, all the way up, and a crown as wide as a palm's
             if gap > 0.08:
-                body = own | t & (np.abs(np.arange(q0, q1) - c) * rad * r < max(0.5, wide))
+                stem = own | t & (np.abs(np.arange(q0, q1) - c) * rad * r < max(0.5, wide))
+                top = int(np.flatnonzero(stem.any(1))[0])
+                around = np.hypot(np.arange(h)[:, None] - top, np.arange(q0, q1) - mid(rows[0])) * rad * r < 2.8
+                body = stem | t & around & (np.arange(h)[:, None] < top + 1.5 / (rad * r))
         foot[:, q0:q1][body] = r0
         found.append(((c + turn) % w * 2, r0, wide, float(np.percentile(up[:, q0:q1][body], 99)), r))
     foot = np.roll(foot, turn, 1)
@@ -280,6 +283,81 @@ def whole(z: torch.Tensor, normal: torch.Tensor, cams: torch.Tensor, K: torch.Te
     moved = moved[:: max(1, moved.numel() // 500000)]
     return out, {"lean_was": before[0], "lean_was_p90": before[1], "lean": after[0], "lean_p90": after[1], "moved_p90": float(torch.quantile(moved, 0.9)) * 100,
                  "left": (float(rz) / first) ** 0.5 if first else 0.0, "uprights": len(stand), "feet": feet, "stand": stand, "foot": foot}
+
+
+def hanging(dist: torch.Tensor, pano: torch.Tensor, stems: torch.Tensor, tall: float = TALL) -> tuple[torch.Tensor, dict]:
+    """What is left wrong high up in a finished street panorama: patches of sky taken for a ceiling a few metres away, and things that hang in the air, such as a
+    crown whose trunk was lost in front of a bright sky. dist h w, inf = sky; pano f32 of any size.
+    stems h w: what was found to stand on a thin foot.
+    Patches that have the colours of this picture's own sky become sky. A loose thing gets the distance of what stands right under it, and
+    the stem between the two is closed; with nothing under it, it goes to the sky, where it at least stays in its place."""
+    import numpy as np
+    from scipy.ndimage import binary_dilation, find_objects, label, uniform_filter
+    h, w = dist.shape
+    d = dist[2::4, 2::4].cpu().numpy().astype(np.float32)
+    n, m = d.shape
+    pic = F.interpolate(pano.permute(2, 0, 1)[None].float(), size=(n, m), mode="area")[0].permute(1, 2, 0).cpu().numpy()
+    lat = np.degrees((0.5 - (np.arange(n) + 0.5) / n) * math.radians(tall))[:, None] * np.ones((1, m))
+    inf, on = np.isinf(d), np.isfinite(d)
+    b = (np.clip(pic, 0, 0.999) * 16).astype(int)
+    b = b[..., 0] * 256 + b[..., 1] * 16 + b[..., 2]
+    hist = lambda k: (np.bincount(b[k], minlength=4096) + 0.5) / (k.sum() + 2048)
+    out, new = d.copy(), {"sheets": 0.0, "joined": 0, "dropped": 0}
+    if inf.sum() > 500 and (on & (lat > 3) & (lat < 25)).sum() > 500:
+        like = np.log(hist(inf)) - np.log(hist(on & (lat > 3) & (lat < 25)))
+        like = uniform_filter(like[b], 7, mode=("nearest", "wrap"))
+        sheet = on & (lat > 18) & (like > 0.7)
+        lab, k = label(sheet)
+        big = np.bincount(lab.ravel(), minlength=k + 1) > 150; big[0] = False
+        sheet = big[lab]
+        out[sheet] = np.inf
+        new["sheets"] = 100 * float(sheet.mean())
+    solid = np.isfinite(out)
+    roll = int(solid[lat[:, 0] > 5].sum(0).argmin())                        # cut the ring where the sky comes down furthest
+    out, solid = np.roll(out, -roll, 1), np.roll(solid, -roll, 1)
+    lab, k = label(solid, np.ones((3, 3)))
+    ground = np.unique(lab[lat[:, 0] < 0])
+    near = label(binary_dilation(solid & ~np.isin(lab, ground), iterations=7))[0]            # a frond a step away from its crown belongs to it
+    lab = np.where(np.isin(lab, ground) | ~solid, lab, near + k + 1)
+    k = int(lab.max()); size = np.bincount(lab.ravel(), minlength=k + 1)
+    c, thin = np.cos(np.radians(lat)), np.roll(stems[2::4, 2::4].cpu().numpy(), -roll, 1) & solid & (lat > 0)
+    for i, box in enumerate(find_objects(lab), 1):
+        if box is None or i in ground:
+            continue
+        t = lab[box] == i
+        y1, x0, x1 = box[0].stop, box[1].start, box[1].stop
+        mid, ys = x0 + int(np.median(np.nonzero(t)[1])), ()
+        # first a stem that leads up to it, however much it leans; then anything right under it
+        for what, reach, side in ((thin, 20, (x1 - x0) / 2 + 3 / tall * n), (solid, 10, max(4, 3 / tall * n))) if size[i] > 300 else ():
+            y0, left = max(0, y1 - round(4 / tall * n)), max(0, int(mid - side))
+            part = lab[y0:y1 + round(reach / tall * n), left:int(mid + side) + 1]
+            ys, xs = np.nonzero(np.isin(part, ground[ground > 0]) & what[y0:y0 + part.shape[0], left:left + part.shape[1]])
+            if len(ys):
+                break
+        if len(ys):
+            j = int((ys + 0.5 * np.abs(xs + left - mid)).argmin())
+            y, x = min(n - 1, y0 + ys[j] + 2), xs[j] + left
+            r = float(out[y, x] * c[y, 0]) if np.isfinite(out[y, x]) else float("nan")
+            if np.isfinite(r):
+                v = out[box]
+                own = float(np.median(v[t] * c[box][t]))
+                v[t] *= r / own
+                wide = max(1, int(round(0.2 / r / math.radians(tall) * n)))
+                for q in range(y1 - 3, y):
+                    cx = int(round(mid + (x - mid) * (q - y1 + 3) / max(1, y - y1 + 3)))
+                    s = slice(max(0, cx - wide), cx + wide + 1)
+                    out[q, s] = np.where(np.isinf(out[q, s]), r / c[q, 0], out[q, s])
+                new["joined"] += 1
+                continue
+        out[box][t] = np.inf
+        new["dropped"] += 1
+    out = np.roll(out, roll, 1)
+    changed = torch.from_numpy(~((out == d) | (np.isnan(out) & np.isnan(d)))).to(dist.device).repeat_interleave(4, 0).repeat_interleave(4, 1)
+    big = torch.from_numpy(out / d).to(dist)                                # what moved keeps its fine relief
+    big = big.repeat_interleave(4, 0).repeat_interleave(4, 1)
+    full = torch.from_numpy(out).to(dist).repeat_interleave(4, 0).repeat_interleave(4, 1)
+    fine = torch.where(torch.isfinite(dist) & torch.isfinite(big), dist * big, full)
+    return torch.where(changed, fine, dist), new
 
 
 def as_view(dist: torch.Tensor, c2w: torch.Tensor, K: torch.Tensor, h: int, w: int, yaw0: float, tall: float = TALL) -> torch.Tensor:
